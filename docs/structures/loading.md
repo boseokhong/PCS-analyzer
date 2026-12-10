@@ -12,9 +12,13 @@ This page describes the file syntax accepted by the structure loader and the int
 
 ## Replacing a working structure
 
-Main-window **Load XYZ** also accepts ORCA `.out`/`.log`. The file is parsed before
+Main-window **Load Structure** also accepts ORCA `.out`/`.log`. The file is parsed before
 any working data are replaced; the centre is the first atom matching the entered
 element. Cancel, a missing centre or an unusable file leaves the document unchanged.
+
+For multi-geometry files the main window opens **Geometry Navigator**. Select a row, step with Previous/Next, or move the slider to preview its coordinates. XYZ starts at the first geometry and ORCA at the last supported coordinate block. If a later block is malformed, the navigator shows the diagnostic and lists the complete preceding frames. **Cancel** discards the preview. **Load Geometry** proceeds to centre selection and the normal replacement workflow. Projects embed the applied coordinates and record the selected source frame, so reopening does not require the original file.
+
+In Geometry Navigator, click the Set column or press Space on a focused row to check candidates. Browsing another frame keeps the checked set. **Add to Multi-Conformer** sends the checked frames together and opens the input table. The active structure and its experimental assignments stay in place. Each candidate retains its original filename and frame number and requires explicit Ref mapping and metal/frame confirmation before fitting.
 
 An accepted load is one [Undo/Redo](../projects.md#undo-and-redo) action. New Ref IDs
 start at 1. Old PCS, observed/diamagnetic shifts, structured observations and their
@@ -62,9 +66,9 @@ N  -1.175000  -2.035160   0.000000
 H   0.000000   0.000000   3.000000
 ```
 
-If the first non-empty line is an integer, PCS Analyzer interprets it as the atom-count header and skips exactly two lines: the atom-count line and the following comment line. The comment line may be blank.
+For a counted XYZ, each block has its own atom count, comment line (possibly blank), and exactly that many coordinate rows. Blank lines between blocks are allowed. Single-structure tools load the first frame. An incomplete or malformed counted block reports its geometry and source line. The frame index retains preceding complete frames for explicit selection.
 
-Headerless XYZ-like coordinate files are also accepted.
+Headerless XYZ-like files are read as one geometry.
 
 ### Accepted coordinate-line forms
 
@@ -120,7 +124,7 @@ Index  Element  AtomicNumber  X  Y  Z
 
 Only the element symbol and the three Cartesian coordinates are retained internally. Atom indices and atomic-number columns, when present, are not stored as part of the coordinate tuple.
 
-Lines that do not match one of the supported coordinate patterns are skipped.
+For unlabeled five-column rows after removing any leading index, an integer matching the element's atomic number is interpreted as the atomic-number column. If X is an integer and a fifth column is an extra property, use a standard four-column row or declare the layout, for example `Properties=species:S:1:pos:R:3:charge:R:1`. A Properties declaration can place species (S:1) and Cartesian position (R:3) in any column order. Each row must match the declared widths. Unparseable lines are skipped only in headerless XYZ.
 
 ## ORCA output files
 
@@ -148,7 +152,7 @@ until the coordinate block ends.
 
 ORCA calculations may contain several Cartesian-coordinate blocks, for example during a geometry optimization.
 
-The standard PCS Analyzer structure loader uses the **last detected coordinate block**, which normally corresponds to the latest geometry written to the output file.
+The standard PCS Analyzer structure loader uses the **last supported coordinate block**, which normally corresponds to the latest geometry written to the output file.
 
 Internally, the parser also supports extraction of the first block or all coordinate blocks, although the normal loading workflow uses the last block.
 

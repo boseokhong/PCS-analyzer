@@ -1,5 +1,7 @@
 """Plain-data MC project/result boundary; no widgets or application state."""
 from dataclasses import asdict, replace
+from hashlib import sha256
+from uuid import uuid4
 import json
 
 import numpy as np
@@ -53,6 +55,24 @@ def normalize_options(value):
     joint = JointFitOptions(seed=options["seed"], starts=options["starts"], initialization=options["initialization"])
     options.update(seed=joint.seed, starts=joint.starts)
     return options
+
+
+def read_conformer_candidates(index, numbers):
+    """Prepare a complete batch before the caller mutates the active document."""
+    digest = sha256()
+    with index.path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    source_hash = digest.hexdigest()
+    rows = []
+    multiple = len(index.frames) > 1 or bool(index.issue)
+    for number in numbers:
+        atoms = index.read_frame(number)
+        name = f"{index.path.name} #{number}" if multiple else index.path.stem
+        rows.append(conformer_payload(dict(
+            format="unmapped_xyz_v1", conformer_id=str(uuid4()), name=name, atoms=atoms,
+            source_path=str(index.path), source_hash=source_hash, source_frame=number, included=True)))
+    return rows
 
 
 def conformer_payload(conformer):

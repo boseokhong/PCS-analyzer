@@ -7,7 +7,7 @@ from logic.document_edit_history import PCS_KEYS, STRUCTURE_KEYS
 
 REPLACEMENT_KEYS = tuple(dict.fromkeys(STRUCTURE_KEYS + PCS_KEYS + (
     "atom_data_original", "metal_ref_id", "x0", "y0", "z0", "fit_override",
-    "current_structure_path", "torsion_avg_groups", "torsion_avg_phase",
+    "current_structure_path", "structure_frame_number", "torsion_avg_groups", "torsion_avg_phase",
     "_visibility_selected_elements", "_visibility_selected_ligands",
     "conformer_preview", "conformer_preview_coords", "conformer_preview_elements",
     "conformer_preview_report",

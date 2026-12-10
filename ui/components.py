@@ -22,7 +22,8 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
 from logic.command_processor import process_command as _pc
-from logic.xyz_loader import load_structure
+from logic.structure_frames import index_structure_frames
+from ui.geometry_navigator import choose_geometry
 from logic.func_group_collapse import collapse_methyl_groups, collapse_cf3_groups
 from logic.torsional_ensemble import average_coordinates_independent
 
@@ -6235,7 +6236,22 @@ def _load_xyz_from_path(state, path: str):
         check = state.get("check_edit_history_pending_inputs")
         if callable(check):
             check()
-        atom_data = validate_structure_atoms(load_structure(path))
+        index = index_structure_frames(path)
+        if index.issue and not index.frames:
+            raise ValueError(index.issue)
+        frame_number = None
+        if len(index.frames) > 1 or index.issue:
+            has_shifts = any(state.get(key) for key in (
+                "delta_exp_values", "delta_obs_values", "delta_dia_values", "experimental_pcs_observations"))
+            frame_number = choose_geometry(state["root"], index, has_shifts=has_shifts)
+            if frame_number is None or active_document_id(state) != source_document:
+                return False
+        if isinstance(frame_number, tuple):
+            workspace = state["mc_workspace"]
+            workspace.add_frames(index, frame_number)
+            workspace.show_inputs()
+            return True
+        atom_data = validate_structure_atoms(index.read_frame(frame_number or 1) if index.frames else [])
     except (OSError, ValueError, TypeError) as exc:
         state["messagebox"].showerror("Load structure", str(exc))
         return False
@@ -6248,6 +6264,8 @@ def _load_xyz_from_path(state, path: str):
         return False
     try:
         values = replacement_values(atom_data, target_atom, path)
+        if frame_number is not None:
+            values["structure_frame_number"] = frame_number
         # FocusOut during the modal prompt can confirm an input; recheck any
         # remaining edits before taking the actual before-snapshot.
         if callable(check):
@@ -6270,7 +6288,10 @@ def _load_xyz_from_path(state, path: str):
     except Exception as exc:
         errors.append(str(exc))
     finally:
-        finish_edit(state, token, f"Load structure · {Path(path).name}",
+        label = f"Load structure · {Path(path).name}"
+        if frame_number is not None:
+            label += f" · #{frame_number}"
+        finish_edit(state, token, label,
                     controls_before=controls_before, controls_after=controls_after)
     # Reuse the restore presenter for plots, readiness, NMR and bound views.
     # A zero-step history move is not appropriate; refresh the accepted state

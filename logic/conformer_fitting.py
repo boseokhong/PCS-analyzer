@@ -97,8 +97,12 @@ class ConformerSnapshot:
     included: bool = True
     initial_population: float = 1.0
     population_fixed: bool = False
+    source_path: str = ""
+    source_frame: int | None = None
 
     def __post_init__(self):
+        if self.source_frame is not None and (type(self.source_frame) is not int or self.source_frame < 1):
+            raise ValueError("Source frame must be a positive integer")
         if not self.conformer_id.strip() or not self.mapping_provenance.strip():
             raise ValueError("stable conformer ID and confirmed mapping provenance are required")
         if not self.frame_provenance.strip() or self.coordinate_frame not in ("structure", "tensor"):

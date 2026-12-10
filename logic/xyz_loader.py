@@ -5,234 +5,34 @@ from __future__ import annotations
 import os
 import re
 import numpy as np
-from typing import List, Tuple, Optional
+from typing import List
 
-Atom = Tuple[str, float, float, float]
+from logic.structure_frames import Atom, BOHR_TO_ANGSTROM, index_structure_frames
 
-BOHR_TO_ANGSTROM = 0.529177210903  # CODATA 2018; sufficiently precise for geometry
-
-def _is_int_token(tok: str) -> bool:
-    try:
-        int(tok)
-        return True
-    except Exception:
-        return False
-
-def _is_float_token(tok: str) -> bool:
-    try:
-        float(tok)
-        return True
-    except Exception:
-        return False
-
-def _try_parse_atom_line(parts: List[str]) -> Optional[Atom]:
-    """
-    Try multiple common XYZ-ish formats.
-
-    Supported line formats (tokens):
-      A) El   x   y   z
-      B) idx  El  x   y   z
-      C) El   Z   x   y   z        (Z = atomic number)
-      D) idx  El  Z   x   y   z
-    Returns (el, x, y, z) or None if not parseable.
-    """
-    if len(parts) < 4:
-        return None
-
-    # Case A: El x y z
-    if len(parts) >= 4 and (not _is_int_token(parts[0])) and _is_float_token(parts[1]) and _is_float_token(parts[2]) and _is_float_token(parts[3]):
-        el = parts[0]
-        x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
-        return (el, x, y, z)
-
-    # Case B: idx El x y z
-    if len(parts) >= 5 and _is_int_token(parts[0]) and (not _is_int_token(parts[1])) and _is_float_token(parts[2]) and _is_float_token(parts[3]) and _is_float_token(parts[4]):
-        el = parts[1]
-        x, y, z = float(parts[2]), float(parts[3]), float(parts[4])
-        return (el, x, y, z)
-
-    # Case C: El Z x y z
-    if len(parts) >= 5 and (not _is_int_token(parts[0])) and _is_int_token(parts[1]) and _is_float_token(parts[2]) and _is_float_token(parts[3]) and _is_float_token(parts[4]):
-        el = parts[0]
-        x, y, z = float(parts[2]), float(parts[3]), float(parts[4])
-        return (el, x, y, z)
-
-    # Case D: idx El Z x y z
-    if len(parts) >= 6 and _is_int_token(parts[0]) and (not _is_int_token(parts[1])) and _is_int_token(parts[2]) and _is_float_token(parts[3]) and _is_float_token(parts[4]) and _is_float_token(parts[5]):
-        el = parts[1]
-        x, y, z = float(parts[3]), float(parts[4]), float(parts[5])
-        return (el, x, y, z)
-
-    return None
 
 def parse_xyz(file_path: str) -> List[Atom]:
-    """
-    Robust XYZ parser that tolerates:
-      - Standard XYZ header (atom count + comment; comment may be blank)
-      - Headerless XYZ
-      - Optional leading atom index column
-      - Optional atomic-number column (Z)
+    """Return the first geometry for existing single-structure consumers."""
+    index = index_structure_frames(file_path, format="xyz")
+    if index.issue:
+        raise ValueError(index.issue)
+    return index.read_frame(1) if index.frames else []
 
-    Returns:
-      [(element, x, y, z), ...]
-    """
-    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-        raw_lines = [ln.rstrip("\n") for ln in f]  # keep blank lines (important!)
 
-    # Find first non-empty line
-    first_nonempty = None
-    for i, ln in enumerate(raw_lines):
-        if ln.strip():
-            first_nonempty = i
-            break
-    if first_nonempty is None:
-        return []
-
-    # Detect standard XYZ header: first non-empty line is an integer (atom count)
-    start = first_nonempty
-    has_header = False
-    try:
-        int(raw_lines[first_nonempty].strip())
-        has_header = True
-    except Exception:
-        has_header = False
-
-    # If header exists: skip exactly two lines (count + comment), even if comment is blank
-    if has_header:
-        start = first_nonempty + 2
-
-    out: List[Atom] = []
-    for ln in raw_lines[start:]:
-        s = ln.strip()
-        if not s:
-            continue
-
-        parts = s.split()
-        atom = _try_parse_atom_line(parts)
-        if atom is None:
-            continue
-
-        out.append(atom)
-
-    return out
-
-def _extract_orca_cartesian_blocks(text: str) -> List[Tuple[str, List[Atom]]]:
-    """
-    Extract ORCA cartesian coordinate blocks.
-
-    Returns:
-      list of (unit, atoms) where unit is "ANGSTROEM" or "BOHR".
-      Order is the same as appearance in the file.
-    """
-    lines = text.splitlines()
-    blocks: List[Tuple[str, List[Atom]]] = []
-
-    # Match both:
-    #   CARTESIAN COORDINATES (ANGSTROEM)
-    #   CARTESIAN COORDINATES (BOHR)
-    header_re = re.compile(r"^\s*CARTESIAN\s+COORDINATES\s*\(\s*(ANGSTROEM|BOHR)\s*\)\s*$", re.IGNORECASE)
-
-    i = 0
-    n = len(lines)
-    while i < n:
-        m = header_re.match(lines[i])
-        if not m:
-            i += 1
-            continue
-
-        unit = m.group(1).upper()
-
-        # ORCA usually has dashed lines around/after header; skip a few non-data lines safely
-        i += 1
-        # Skip up to ~6 lines of separators/blank lines
-        for _ in range(6):
-            if i >= n:
-                break
-            s = lines[i].strip()
-            # Stop skipping if this looks like data (>=4 tokens and token2/3/4 numeric-ish)
-            toks = s.split()
-            if len(toks) >= 4:
-                break
-            i += 1
-
-        atoms: List[Atom] = []
-        while i < n:
-            s = lines[i].strip()
-            if not s:
-                break
-
-            parts = s.split()
-            if len(parts) < 4:
-                break
-
-            el = parts[0]
-            try:
-                x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
-            except Exception:
-                break
-
-            atoms.append((el, x, y, z))
-            i += 1
-
-        if atoms:
-            blocks.append((unit, atoms))
-
-        i += 1
-
-    return blocks
-
-# orca cartesian parse
 def parse_orca_out(file_path: str, *, which: str = "last") -> List[Atom]:
-    """
-    Parse ORCA .out/.log and return a coordinate block.
-
-    Args:
-      which:
-        - "last": last coordinate block in file (usually final geometry)
-        - "first": first block
-        - "all": NOT returned here (use parse_orca_out_all if you need)
-
-    Unit handling:
-      - If block unit is BOHR -> converted to Angstrom.
-      - If block unit is ANGSTROEM -> used as-is.
-
-    Returns:
-      [(element, x, y, z), ...] in Angstrom
-    """
-    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-        text = f.read()
-
-    blocks = _extract_orca_cartesian_blocks(text)
-    if not blocks:
+    index = index_structure_frames(file_path, format="out")
+    if index.issue:
+        raise ValueError(index.issue)
+    if not index.frames:
         return []
+    return index.read_frame(1 if which == "first" else len(index.frames))
 
-    if which == "first":
-        unit, atoms = blocks[0]
-    else:
-        # default: last
-        unit, atoms = blocks[-1]
-
-    if unit == "BOHR":
-        return [(el, x * BOHR_TO_ANGSTROM, y * BOHR_TO_ANGSTROM, z * BOHR_TO_ANGSTROM) for el, x, y, z in atoms]
-    return atoms
 
 def parse_orca_out_all(file_path: str) -> List[List[Atom]]:
-    """
-    Return ALL coordinate blocks from an ORCA output, each converted to Angstrom.
+    index = index_structure_frames(file_path, format="out")
+    if index.issue:
+        raise ValueError(index.issue)
+    return [index.read_frame(frame.number) for frame in index.frames]
 
-    Useful if later you want to animate optimization steps or debug geometry changes.
-    """
-    with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-        text = f.read()
-
-    blocks = _extract_orca_cartesian_blocks(text)
-    out: List[List[Atom]] = []
-    for unit, atoms in blocks:
-        if unit == "BOHR":
-            out.append([(el, x * BOHR_TO_ANGSTROM, y * BOHR_TO_ANGSTROM, z * BOHR_TO_ANGSTROM) for el, x, y, z in atoms])
-        else:
-            out.append(atoms)
-    return out
 
 # orca cartesian, susceptibility, temperature parse
 def _extract_orca_tensor_sections(text: str) -> list[dict]:

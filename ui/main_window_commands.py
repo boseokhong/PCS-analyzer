@@ -56,7 +56,7 @@ def register_main_window_commands(
         ("app.file.previous_document", "Previous Document", "Previous Document", None, "View", "Documents", "secondary", "Select the previous document in tab order, wrapping at the beginning."),
         ("app.help.documentation", "Documentation", "Documentation", None, "Help", "Help", "secondary", "Open the online PCS Analyzer manual in the default browser."),
         ("app.help.shortcuts", "Keyboard Shortcuts...", "Keyboard Shortcuts", None, "Help", "Help", "secondary", "Show the read-only keyboard shortcut reference."),
-        ("app.file.load_xyz", "Load XYZ...", "Load XYZ", "open_folder", "Home", "Project", "primary", "Load a molecular structure from XYZ or a supported calculation output."),
+        ("app.file.load_xyz", "Load Structure...", "Load Structure", "open_folder", "Home", "Project", "primary", "Load a molecular structure from XYZ or a supported calculation output."),
         ("app.file.open_project", "Open PCS Project...", "Open Project", "open_folder", "Home", "Project", "primary", "Open an existing PCS Analyzer project in a document tab."),
         ("app.file.save_project", "Save PCS Project", "Save Project", "save", "Home", "Project", "primary", "Save the active PCS Analyzer project to its current path, or choose a path if it is untitled."),
         ("app.file.save_project_as", "Save PCS Project As...", "Save As", "save", "Home", "Project", "secondary", "Save the active PCS Analyzer project under a new path."),

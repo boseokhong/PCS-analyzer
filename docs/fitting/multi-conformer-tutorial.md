@@ -15,6 +15,8 @@ Read [Multi-Conformer fitting](overview.md#multi-conformer) for the complete inp
 and model contract. Standard [Full Tensor Fitting](full-tensor-fitting.md) is a
 different workflow; this tutorial does not optimize orientation or metal positions.
 
+To import your own multi-frame XYZ or ORCA output, open it from **Load Structure** or the Multi-Conformer input command. Check the desired geometries and choose **Add to Multi-Conformer**. Double-click each added row to review Ref mapping and its metal/frame. When element order matches the main structure, the editor proposes file row order. Verify equivalent-looking atoms individually before confirming.
+
 ## 1. Get the demo projects
 
 Use `examples/multi_conformer_demo/` from the source checkout or portable release:

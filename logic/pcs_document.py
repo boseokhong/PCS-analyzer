@@ -22,7 +22,7 @@ DOCUMENT_LOCAL_KEY_MANIFEST: dict[str, tuple[str, ...]] = {
         "atom_data_eff", "atom_ids_eff", "metal_ref_id", "x0", "y0", "z0",
         "ref_label_overrides", "symavg_pseudo_ref_ids", "symavg_records",
         "symavg_members_by_pseudo_id", "structure_graph", "pcsp_table_atoms_snapshot",
-        "current_structure_path", "current_project_source_path",
+        "current_structure_path", "current_project_source_path", "structure_frame_number",
     ),
     "pcs_data": (
         "delta_exp_values", "delta_obs_values", "delta_dia_values",

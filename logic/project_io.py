@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import quote, unquote
 import json
 from math import isfinite
 
@@ -740,6 +741,11 @@ def build_pcsp_text(state: dict, *, source_path: str | None = None) -> str:
 
     lines.append("[structure]")
     _write_kv(lines, "atom_id_base", 1)
+    if state.get("structure_frame_number"):
+        _write_kv(lines, "source_frame", state["structure_frame_number"])
+        # Escape the project format's inline comment marker in source filenames.
+        source = str(state.get("current_structure_path") or "")
+        _write_kv(lines, "geometry_source", quote(source, safe="/:\\ "))
     _write_kv(lines, "metal_ref_id", state.get("metal_ref_id", "none"))
     metal_el = ""
     try:
@@ -1289,6 +1295,13 @@ def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
         print(f"[PCSP] Loading schema_version={schema}; expected {SCHEMA_VERSION}.")
 
     structure = parse_key_values(sections.get("structure", []))
+    state.pop("structure_frame_number", None)
+    if "source_frame" in structure:
+        frame = _parse_int(structure["source_frame"], default=0)
+        if frame < 1:
+            raise PCSPError("Invalid source_frame in [structure].")
+        state["structure_frame_number"] = frame
+        state["current_structure_path"] = unquote(structure.get("geometry_source", ""))
     symavg = parse_key_values(sections.get("symmetry_averaging", []))
     rotavg = parse_key_values(sections.get("rotational_averaging", []))  # PCS_PATCH_TORSIONAL_ENSEMBLE_PHASE2
     rotgroups = parse_rotational_group_rows(sections.get("rotational_groups", []))

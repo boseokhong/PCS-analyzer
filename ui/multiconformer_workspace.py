@@ -1,6 +1,5 @@
 """MC workspace and thin main-thread adapters to detached numerical inputs."""
 from dataclasses import replace
-from hashlib import sha256
 from pathlib import Path
 import json
 import queue
@@ -16,7 +15,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from logic.conformer_fitting import ConformerSnapshot, MultiConformerSnapshot, ConformerBasisCache, population_start
 from logic.conformer_workflow import (
     default_options, normalize_options, execute_fit, result_status, fitted_scalar_changes,
-    snapshot_from_payload,
+    snapshot_from_payload, read_conformer_candidates,
 )
 from logic.pcs_fit_snapshot import FitGeometrySnapshot, FitTensorSnapshot, snapshot_torsion_group
 from logic.pcs_document import (
@@ -25,7 +24,8 @@ from logic.pcs_document import (
 )
 from logic.pcs_tensor_state import ApplicationPCSTensor, PCS_TENSOR_STATE_KEY, canonical_tensor_from_legacy
 from logic.pcs_model_state import update_canonical_tensor
-from logic.xyz_loader import load_structure
+from logic.structure_frames import index_structure_frames
+from ui.geometry_navigator import choose_geometry
 from logic.fitting import _fit_observations
 from ui.scrollable_workspace import VerticalScrolledWorkspace
 from ui.widget_style import ui_font_name, ui_native_colors
@@ -482,20 +482,43 @@ class MultiConformerWorkspace:
         except (ValueError, RuntimeError, KeyError) as exc:
             self.error(exc)
 
+    def add_frames(self, index, numbers):
+        rows = read_conformer_candidates(index, numbers)
+        self.mutate("advfit_conformers", list(self.state.get("advfit_conformers", [])) + rows)
+        first = rows[0]["conformer_id"]
+        self.tree.selection_set(first)
+        self.tree.see(first)
+
+    def show_inputs(self):
+        child = self.tab
+        while child.master is not None:
+            parent = child.master
+            if isinstance(parent, ttk.Notebook):
+                parent.select(child)
+            child = parent
+        if self.collapsed:
+            self.collapse()
+        self.tree.focus_set()
+
     def load_xyz(self):
+        origin = active_document(self.state)
         path = filedialog.askopenfilename(parent=self.root, title="Load conformer structure",
                                          filetypes=[("Structure files", "*.xyz *.out *.log"), ("All files", "*.*")])
         if not path:
             return
         try:
-            atoms = load_structure(path)
-            row = {"format": "unmapped_xyz_v1", "conformer_id": str(uuid4()), "name": Path(path).stem,
-                   "atoms": atoms, "source_path": path, "source_hash": sha256(Path(path).read_bytes()).hexdigest(), "included": True}
-            from logic.conformer_workflow import conformer_payload
-            row = conformer_payload(row)
-            self.mutate("advfit_conformers", list(self.state.get("advfit_conformers", [])) + [row])
-            self.tree.selection_set(row["conformer_id"])
-            self.edit_selected()
+            index = index_structure_frames(path)
+            if not index.frames:
+                raise ValueError(index.issue or "No usable geometry in the structure file")
+            selection = 1
+            if len(index.frames) > 1 or index.issue:
+                selection = choose_geometry(self.root, index, for_conformers=True)
+            if selection is None or active_document(self.state) is not origin:
+                return
+            numbers = selection if isinstance(selection, tuple) else (selection,)
+            self.add_frames(index, numbers)
+            if len(numbers) == 1:
+                self.edit_selected()
         except (ValueError, RuntimeError, OSError) as exc:
             self.error(exc)
 
@@ -672,13 +695,16 @@ class MultiConformerWorkspace:
         if row is None:
             return
         try:
-            reference, _ = current_geometry(self.state)
+            reference, elements = current_geometry(self.state)
         except ValueError as exc:
             self.error(exc)
             return
         mapped = isinstance(row, ConformerSnapshot)
         atoms = [(el, *xyz) for el, xyz in zip(row.elements, row.geometry.raw_coordinates)] if mapped else row["atoms"]
-        initial_ids = row.geometry.raw_ref_ids if mapped else reference.raw_ref_ids if len(atoms) == len(reference.raw_ref_ids) else ()
+        order_matches = tuple(a[0] for a in atoms) == elements
+        initial_ids = row.geometry.raw_ref_ids if mapped else reference.raw_ref_ids if order_matches else ()
+        source_path = row.source_path if mapped else row.get("source_path", "")
+        source_frame = row.source_frame if mapped else row.get("source_frame")
         win, body, origin = self.dialog("Conformer mapping and population")
         fields = {}
         values = {
@@ -707,7 +733,13 @@ class MultiConformerWorkspace:
         ttk.Checkbutton(body, text="Fixed population", variable=fixed).grid(row=7, column=1, sticky="w")
         ttk.Checkbutton(body, text="I confirm each Ref maps to the same chemical atom", variable=confirmed).grid(row=8, column=1, sticky="w")
         ttk.Checkbutton(body, text="I verified this file's own metal origin and frame", variable=verified).grid(row=9, column=1, sticky="w")
-        ttk.Label(body, text="Equal atom counts/elements do not establish identity. Core alignment is configured in Ribbon Fit settings.",
+        hint = "Core alignment is configured in Ribbon Fit settings."
+        if not mapped:
+            hint = ("Proposed Ref IDs follow file row order. Verify same-element atoms individually."
+                    if order_matches else "Element order differs. Enter the Ref ID for each file row.")
+        if source_frame:
+            hint = f"{Path(source_path).name} · Geometry #{source_frame}\n{hint}"
+        ttk.Label(body, text=hint,
                   wraplength=540, padding=(0, 6)).grid(row=10, column=0, columnspan=2, sticky="w")
 
         def save():
@@ -727,6 +759,8 @@ class MultiConformerWorkspace:
                     refs = tuple(int(x) for x in fields["Ref IDs in file row order"].get().replace(",", " ").split())
                     if len(refs) != len(atoms) or len(set(refs)) != len(refs):
                         raise ValueError("Provide one unique Ref ID for every file row")
+                    if dict(zip(refs, (a[0] for a in atoms))) != dict(zip(reference.raw_ref_ids, elements)):
+                        raise ValueError("Ref IDs and elements must match the main reference structure")
                     raw_map = dict(zip(refs, [a[1:4] for a in atoms]))
                     metal_ref = fields["Metal Ref (or blank for XYZ)"].get().strip()
                     metal = raw_map[int(metal_ref)] if metal_ref else tuple(float(x) for x in fields["Metal XYZ (Å)"].get().split())
@@ -741,6 +775,7 @@ class MultiConformerWorkspace:
                                                 "raw_for_core:user_verified" if frame.get().startswith("Raw") else "confirmed_common_frame:user_verified",
                                                 coordinate_frame="tensor" if frame.get() == "Already tensor-oriented" else "structure",
                                                 source_hash=row.source_hash if mapped else row["source_hash"],
+                                                source_path=source_path, source_frame=source_frame,
                                                 included=included.get(), initial_population=population, population_fixed=fixed.get())
                 rows = [updated if self.row_id(c) == self.row_id(row) else c for c in self.state.get("advfit_conformers", [])]
                 self.mutate("advfit_conformers", rows)
