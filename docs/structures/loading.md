@@ -10,6 +10,14 @@ where the Cartesian coordinates are stored in Å.
 
 This page describes the file syntax accepted by the structure loader and the internal processing performed before PCS analysis.
 
+## Opening a VASP trajectory
+
+Choose **File → Load Structure…** and select the file named **XDATCAR**. The
+**VASP trajectory** filter accepts the extensionless name, `XDATCAR.*` and
+`*.xdatcar`. Geometry Navigator lists the frames for preview and loading.
+The main window also accepts the file by drag and drop or from **Recent files**.
+The reader supports Direct configurations in a fixed orthogonal cell.
+
 ## Replacing a working structure
 
 Main-window **Load Structure** also accepts ORCA `.out`/`.log`. The file is parsed before
@@ -18,7 +26,9 @@ element. Cancel, a missing centre or an unusable file leaves the document unchan
 
 For multi-geometry files the main window opens **Geometry Navigator**. Select a row, step with Previous/Next, or move the slider to preview its coordinates. XYZ starts at the first geometry and ORCA at the last supported coordinate block. If a later block is malformed, the navigator shows the diagnostic and lists the complete preceding frames. **Cancel** discards the preview. **Load Geometry** proceeds to centre selection and the normal replacement workflow. Projects embed the applied coordinates and record the selected source frame, so reopening does not require the original file.
 
-In Geometry Navigator, click the Set column or press Space on a focused row to check candidates. Browsing another frame keeps the checked set. **Add to Multi-Conformer** sends the checked frames together and opens the input table. The active structure and its experimental assignments stay in place. Each candidate retains its original filename and frame number and requires explicit Ref mapping and metal/frame confirmation before fitting.
+After loading a frame, use **Data → Structure → Geometry Navigator** to reopen the source at the loaded frame. This command is available when the current document points to an accessible source with multiple frames. Cancel returns to the document without replacing its structure.
+
+In Geometry Navigator, click the Load column or press Space on a focused row to check candidates. Browsing another frame keeps the checked set. **Add to Multi-Conformer** sends the checked frames together and opens the input table. The active structure and its experimental assignments stay in place. Each candidate retains its original filename and frame number and requires explicit Ref mapping and metal/frame confirmation before fitting.
 
 An accepted load is one [Undo/Redo](../projects.md#undo-and-redo) action. New Ref IDs
 start at 1. Old PCS, observed/diamagnetic shifts, structured observations and their
@@ -293,3 +303,45 @@ Bond connectivity required by features such as symmetry averaging is inferred se
     See [Projects and Persistence](../projects.md) for the embedded structure,
     restored analysis state, schema behavior, and recalculation performed when
     a project is opened.
+
+**Load Geometry** opens the checked frames together in **Ensemble → Results**.
+With no checks it opens the previewed geometry. Ctrl-click and Shift-click select
+frames for the navigator preview independently of the Load checkboxes. Press Ctrl+A
+with the frame list focused to select all preview rows. Compare
+bond skeletons, atom markers, or a reference skeleton with a trajectory cloud.
+Loaded frames keep their source numbers. Ref mapping uses file row order and
+requires matching element sequences. Save a .pcsp project to keep imported frames and their selections, or export
+selected XYZ to share the coordinates. For a generated scan, the XYZ comment begins
+with `generated_frame` (the row in the original scan) and `source_frame` (the
+geometry used to generate it). Geometry Navigator shows these in **Comment**;
+**#** is the position in the file you opened. Re-exporting frames from an imported
+XYZ keeps their original comment lines, including scan numbers and motion angles. Large sets open on the active
+frame; the full-file trajectory density tool remains available in Results.
+
+### Motion sensitivity
+
+After generating a one- or two-motion scan, open **Ensemble → Motion sensitivity**
+and choose a Ref. ΔPCS is the predicted PCS minus the PCS of the unperturbed
+source, using the current tensor for both. One motion produces an angle scan;
+two produce a heatmap with a zero-centred colour scale. Click a sampled angle
+to select its generated frame and highlight the Ref in the structure preview.
+The Matplotlib toolbar provides pan, zoom, home and figure export.
+
+### Motion distribution
+
+Load two or more frames from a multi-frame XYZ or fixed orthogonal XDATCAR, activate a reference
+frame, and open **Ensemble → Motion distribution**. Click four distinct atoms in
+bond order on the structure. The histogram shows the signed dihedral across all
+loaded frames and the scatter plot shows the distance between the first and last
+atoms of the chain. XYZ uses Cartesian coordinates without periodic wrapping.
+XDATCAR reconstructs the chain using the minimum image of each bond. Choose **5°** (default) or **1°** beside **Dihedral distribution** to set the histogram bin width.
+The vertical axis shows the frame count in each bin. The orange marks identify the
+reference frame. Use **Undo** to remove the last pick or **Full structure** to
+pick outside the 6 Å metal neighbourhood.
+
+For **Predicted PCS**, pick at least three core atoms around the metal and inspect
+the tensor axes in the reference structure. The preview uses the active document's
+Control Panel rotation, fit orientation and PCS prediction model. Set Δχax and
+rhombicity in their usual controls, review the axes, then choose **Calculate**. Each frame is aligned to the reference core by rotation about
+the metal. The PCS target is the fourth selected atom. Core, tensor or reference
+changes require recalculation. After project restore, the analysis is available when its multi-frame source can be matched.

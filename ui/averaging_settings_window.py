@@ -180,15 +180,24 @@ def open_averaging_settings_window(state: dict):
         pass
 
     # Transactional dialog variables: state changes only when Apply is pressed.
-    local_enabled = tk.BooleanVar(value=_get_bool(state, "symavg_enabled_var", False))
-    methyl_enabled = tk.BooleanVar(value=_get_bool(state, "symavg_methyl_enabled_var", True))
-    cf3_enabled = tk.BooleanVar(value=_get_bool(state, "symavg_cf3_enabled_var", True))
-    keep_original = tk.BooleanVar(value=_get_bool(state, "symavg_keep_original_var", False))
+    def applied_options():
+        return (
+            _get_bool(state, "symavg_enabled_var", False),
+            _get_bool(state, "symavg_methyl_enabled_var", True),
+            _get_bool(state, "symavg_cf3_enabled_var", True),
+            _get_bool(state, "symavg_keep_original_var", False),
+            _get_bool(state, "torsion_avg_enabled_var", False),
+            _get_bool(state, "torsion_avg_keep_reference_var", False),
+            _get_text(state, "torsion_avg_detection_mode_var", "auto"),
+            f"{_get_float(state, 'torsion_avg_planarity_var', DEFAULT_PLANARITY_THRESHOLD):.3g}",
+        )
 
-    rot_enabled = tk.BooleanVar(value=_get_bool(state, "torsion_avg_enabled_var", False))
-    rot_keep_reference = tk.BooleanVar(value=_get_bool(state, "torsion_avg_keep_reference_var", False))
-    detection_mode = tk.StringVar(value=_get_text(state, "torsion_avg_detection_mode_var", "auto"))
-    planarity = tk.StringVar(value=f"{_get_float(state, 'torsion_avg_planarity_var', DEFAULT_PLANARITY_THRESHOLD):.3g}")
+    options = (tk.BooleanVar(top), tk.BooleanVar(top), tk.BooleanVar(top), tk.BooleanVar(top),
+               tk.BooleanVar(top), tk.BooleanVar(top), tk.StringVar(top), tk.StringVar(top))
+    (local_enabled, methyl_enabled, cf3_enabled, keep_original,
+     rot_enabled, rot_keep_reference, detection_mode, planarity) = options
+    for variable, value in zip(options, applied_options()):
+        variable.set(value)
 
     rot_groups: list[dict] = deepcopy(state.get("torsion_avg_groups", []) or [])
     selected_iid: str | None = None
@@ -417,6 +426,8 @@ def open_averaging_settings_window(state: dict):
                 f"Axis {_format_ref_sequence(g.get('axis_atoms', ())) }"
             )
             range_mode.set(str(g.get("range_mode", "full")))
+            range_start.configure(state="normal")
+            range_end.configure(state="normal")
             range_start.delete(0, "end")
             range_start.insert(0, f"{float(g.get('range_start_deg', 0.0)):g}")
             range_end.delete(0, "end")
@@ -545,7 +556,9 @@ def open_averaging_settings_window(state: dict):
     update_manual_state()
 
     def on_tree_select(_event=None):
-        _load_detail(rot_tree.focus() or (rot_tree.selection()[0] if rot_tree.selection() else None))
+        iid = rot_tree.focus() or None
+        if iid != selected_iid:
+            _load_detail(iid)
 
     def on_tree_click(event):
         if rot_tree.identify("region", event.x, event.y) != "cell":
@@ -582,7 +595,68 @@ def open_averaging_settings_window(state: dict):
 
     ttk.Button(footer, text="Refresh detection", command=lambda: (refresh_local(), refresh_auto_detection())).grid(row=0, column=0, sticky="w")
 
+    manager = state.get("document_manager")
+    owner = manager.active_document.document_id if manager else None
+    drafts = {}
+    entries = (man_a, man_b, man_side, range_start, range_end, sample_points)
+
+    def switch_document(event):
+        nonlocal owner, rot_groups, updating_detail
+        incoming = event.document_id
+        if incoming == owner:
+            return
+        drafts[owner] = (
+            tuple(var.get() for var in options), rot_groups, _group_index_from_iid(selected_iid),
+            tuple(entry.get() for entry in entries), range_mode.get(), sample_combo.get(),
+        )
+        for closed in drafts.keys() - set(manager.document_ids):
+            del drafts[closed]
+        draft = drafts.pop(incoming, None)
+        owner = None
+        values = draft[0] if draft else applied_options()
+        for var, value in zip(options, values):
+            var.set(value)
+        rot_groups = draft[1] if draft else deepcopy(state.get("torsion_avg_groups") or [])
+        refresh_local()
+        if draft or detection_mode.get() != "auto":
+            refresh_rot_tree(draft[2] if draft else None)
+        else:
+            refresh_auto_detection()
+
+        # Keep literal input, including a partially typed range or manual Ref.
+        updating_detail = True
+        try:
+            if draft:
+                range_mode.set(draft[4])
+                sample_combo.set(draft[5])
+            elif not rot_groups:
+                range_mode.set("full")
+                sample_combo.set("")
+            texts = draft[3] if draft else ("", "", "")
+            for entry, text in zip(entries, texts if draft or rot_groups else ("",) * len(entries)):
+                entry.configure(state="normal")
+                entry.delete(0, "end")
+                entry.insert(0, text)
+            update_manual_state()
+            _update_range_state()
+            _update_sample_state()
+        finally:
+            updating_detail = False
+        owner = incoming
+
+    if manager:
+        token = manager.subscribe(switch_document)
+
+        def release_listener(event):
+            if event.widget is top:
+                manager.unsubscribe(token)
+                drafts.clear()
+
+        top.bind("<Destroy>", release_listener, add="+")
+
     def apply_changes():
+        if manager and manager.active_document.document_id != owner:
+            return
         _commit_detail()
         try:
             threshold = float(planarity.get())

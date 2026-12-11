@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from uuid import uuid4
 import json
+import re
 
 import numpy as np
 
@@ -90,6 +91,43 @@ def conformer_payload(conformer):
             raise ValueError("unmapped structure requires a stable ID/name and Boolean inclusion")
         return json.loads(json.dumps(conformer, allow_nan=False))
     raise ValueError("Legacy conformer has no explicit mapping/frame; reload and configure it")
+
+
+def xyz_scan_frames(comment):
+    """Generated scan index and parent geometry number from an exported XYZ comment."""
+    def number(key):
+        match = re.search(rf"(?:^|\s){key}=([1-9]\d*)(?=\s|$)", comment)
+        return int(match[1]) if match else None
+
+    return number("generated_frame"), number("source_frame")
+
+
+def restore_scan_parents(conformers, result, ensemble, source_path):
+    """Recover provenance missing from older snapshots using their embedded XYZ rows."""
+    records = ensemble["xyz_metadata"]
+    def parent(row):
+        n = row.source_frame
+        if (row.parent_frame is not None or not source_path or row.source_path != source_path
+                or row.mapping_provenance != "Ensemble Ref mapping" or n not in records):
+            return None
+        generated, origin = xyz_scan_frames(records[n]["comment"])
+        if not origin or row.name != f"Generated frame {generated} (XYZ #{n})":
+            return None
+        xyz = np.frombuffer(ensemble["frames"][n], dtype="<f8").reshape(-1, 3)
+        ids = np.asarray(row.geometry.raw_ref_ids) - 1
+        if np.all((ids >= 0) & (ids < len(xyz))) and np.array_equal(xyz[ids], row.geometry.raw_coordinates):
+            return origin
+        return None
+
+    for i, row in enumerate(conformers):
+        if isinstance(row, ConformerSnapshot) and (origin := parent(row)) is not None:
+            conformers[i] = replace(row, parent_frame=origin)
+    if result and result.get("format") == RESULT_FORMAT:
+        for record in result["input_snapshot"]["conformers"]:
+            if record.get("parent_frame") is None:
+                origin = parent(conformer_from_payload(record))
+                if origin is not None:
+                    record["parent_frame"] = origin
 
 
 def conformer_from_payload(value):

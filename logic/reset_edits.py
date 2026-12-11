@@ -11,13 +11,14 @@ RESET_KEYS = tuple(dict.fromkeys(REPLACEMENT_KEYS + FIT_KEYS + (
     "last_fit_result", "_last_fit_result_restored", "_last_fit_result_restore_error",
     "_last_fit_result_load_processed",
 )))
-RESET_ENTRY_KEYS = ("pcs_min_entry", "pcs_max_entry", "pcs_interval_entry")
+RESET_ENTRY_KEYS = ("pcs_min_entry", "pcs_max_entry", "pcs_interval_entry", "plot_radius_entry")
 
 
 def reset_document_values(settings):
     """Build defaults without altering settings, fit conditions or other tools."""
-    controls = dict(zip(RESET_ENTRY_KEYS, (str(settings.get(k, default)) for k, default in
+    controls = dict(zip(RESET_ENTRY_KEYS[:3], (str(settings.get(k, default)) for k, default in
                     (("default_pcs_min", -10.), ("default_pcs_max", 10.), ("default_pcs_interval", .5)))))
+    controls["plot_radius_entry"] = "10"
     numbers = tuple(float(v) for v in controls.values())
     if not all(isfinite(v) for v in numbers) or numbers[2] <= 0:
         raise ValueError("Reset requires finite PCS range defaults and a positive interval.")

@@ -40,9 +40,22 @@ def host_display_controls(state):
     from ui.plot_3d_window import _get_3d_atom_scale, _get_3d_bond_scale, _get_color_mode, _get_show_labels
     from ui.style import get_app_fonts
     font = get_app_fonts(state)["ui"]
-    return dict(color_mode=_get_color_mode(state), show_labels=_get_show_labels(state),
+    controls = dict(color_mode=_get_color_mode(state), show_labels=_get_show_labels(state),
                 atom_scale=_get_3d_atom_scale(state), bond_tolerance=_get_3d_bond_scale(state) - 1.,
                 ui_font=[font[0], font[1]])
+    count = state.get("ensemble_frame_count", lambda: 0)()
+    if count:
+        frame = state["ensemble_frame_var"].get()
+        controls.update(frame_count=count, ensemble_frame=0 if frame == "Source" else int(frame))
+        numbers = state.get("ensemble_frame_numbers", lambda: range(1, count+1))()
+        if numbers and numbers[-1] != count:
+            controls["frame_numbers"] = list(numbers)
+    from ui.atom_display import show_trajectory_atoms
+    if show_trajectory_atoms(state, count):
+        controls.update(atom_scope_mode=state.get("atom_display_mode", "Full frame"),
+                        atom_scope_radius=state.get("atom_display_radius", 8.0),
+                        atom_scope_count=len(state.get("atom_display_refs", ())))
+    return controls
 
 
 def apply_display_changes(state, changes):
@@ -50,6 +63,12 @@ def apply_display_changes(state, changes):
     from logic.molecule_viewer_display import validate_display_change
     if any(not validate_display_change(key, value) for key, value in changes.items()):
         raise ValueError("Invalid display change")
+    if "ensemble_frame" in changes and "choose_ensemble_frame" in state:
+        state["choose_ensemble_frame"](changes["ensemble_frame"])
+    if "atom_scope_mode" in changes or "atom_scope_radius" in changes:
+        from ui.atom_display import set_atom_scope
+        mode = changes.get("atom_scope_mode", "Around metal center")
+        set_atom_scope(state, mode, changes.get("atom_scope_radius"))
     # Check all destinations before changing any value.
     for key, entry_key in (("atom_scale", "atom_scale_entry"), ("bond_tolerance", "bond_tol_entry")):
         if key in changes and state.get(entry_key) is None:
@@ -129,6 +148,17 @@ def host_scene(state):
              if data is not None else [])
     scene["bonds"] = [[int(i), int(j)] for i, j in bonds]
     scene["document_title"] = document_display_name(document)[:512]
+    if data and "number" in data:
+        scene["document_title"] = f"Ensemble frame {data['number']} · " + scene["document_title"][:470]
+        state = dict(state, pcs_by_id=data["pcs"])
+    layers = state.get("ensemble_overlay_data", lambda: [])()
+    if layers:
+        for key in ("ensemble_atom_markers", "ensemble_atom_cloud"):
+            scene[key] = bool(state.get(key) and state[key].get())
+        scene["ensemble_layers"] = [dict(number=f["number"], color=f["color"], active=f.get("active", False),
+            ref_ids=list(map(int, f["ref_ids"])), coords=f["coords"].tolist(), edges=f["edges"])
+            for f in layers]
+        scene["document_title"] = f"Overlay · {len(layers)} frames · " + document_display_name(document)[:460]
     scene["structure_loaded"] = bool(_get_3d_structure(state)[0])
     scene["presentation"] = host_presentation(state, data)
     scene["display_controls"] = host_display_controls(state)

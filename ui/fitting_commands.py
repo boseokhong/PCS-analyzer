@@ -40,6 +40,7 @@ FITTING_COMMAND_IDS = (
     "analysis.advanced.multiconformer.input.configure",
     "analysis.advanced.multiconformer.input.observations",
     "analysis.advanced.multiconformer.input.validate",
+    "analysis.advanced.multiconformer.input.overlay",
     "analysis.advanced.multiconformer.parameters.settings",
     "analysis.advanced.multiconformer.parameters.fit_ax",
     "analysis.advanced.multiconformer.parameters.fit_rh",
@@ -374,13 +375,14 @@ def register_fitting_commands(
     }
     def row_selected():
         tree = state.get("advfit_mc_tree")
-        return bool(tree is not None and tree.selection())
+        return tree is not None and len(tree.selection()) == 1
 
     additions = (
         ("input.remove", "Remove selected", "Input", "Remove the selected conformer", "clear"),
         ("input.configure", "Map / frame", "Input", "Configure the selected conformer's explicit mapping and metal/frame", "settings"),
         ("input.observations", "Select PCS", "Data", "Select observation IDs without changing main atom selection", "select_check"),
         ("input.validate", "Validate inputs", "Data", "Check identity, frame and population constraints", "check"),
+        ("input.overlay", "Overlay…", "Data", "Compare selected mapped geometries", "compare"),
         ("parameters.settings", "Fit settings", "Parameters", "Configure target, fixed values, alignment, objective and multi-start", "settings"),
         ("parameters.fit_ax", "Fit Δχ_ax", "Parameters", "Fit axial magnitude or preserve its specified fixed value", None),
         ("parameters.fit_rh", "Fit Δχ_rh", "Parameters", "Fit rhombic magnitude or preserve its specified fixed value", None),
@@ -391,7 +393,11 @@ def register_fitting_commands(
         command_id = "analysis.advanced.multiconformer." + suffix
         enabled = (row_selected if suffix in ("input.remove", "input.configure") else
                    lambda: not state.get("advfit_mc_running", False))
-        if suffix == "output.export":
+        if suffix == "input.overlay":
+            enabled = lambda: bool(state.get("advfit_mc_tree") is not None
+                                   and len(state["advfit_mc_tree"].selection()) >= 2
+                                   and state["mc_workspace"].can_overlay())
+        elif suffix == "output.export":
             enabled = lambda: bool(_document_value(state, "advfit_mc_last_result"))
         elif suffix == "results.reliability":
             enabled = lambda: bool(state.get("mc_workspace") and state["mc_workspace"].can_evaluate())

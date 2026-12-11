@@ -15,7 +15,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from logic.conformer_fitting import ConformerSnapshot, MultiConformerSnapshot, ConformerBasisCache, population_start
 from logic.conformer_workflow import (
     default_options, normalize_options, execute_fit, result_status, fitted_scalar_changes,
-    snapshot_from_payload, read_conformer_candidates,
+    snapshot_from_payload, read_conformer_candidates, xyz_scan_frames,
 )
 from logic.pcs_fit_snapshot import FitGeometrySnapshot, FitTensorSnapshot, snapshot_torsion_group
 from logic.pcs_document import (
@@ -33,6 +33,15 @@ from ui.style import get_app_fonts
 
 
 PREFIX = "analysis.advanced.multiconformer."
+
+
+def population_interval_text(item):
+    if item["fixed"]:
+        return "Fixed"
+    if item["interval"] is None:
+        return "Withheld"
+    lower, upper = item["interval"]
+    return f"[{lower:.4f}, {upper:.4f}]"
 
 
 def current_geometry(state):
@@ -55,6 +64,15 @@ def current_geometry(state):
                        torsion_enabled=bool(enabled),
                        torsion_groups=tuple(snapshot_torsion_group(g) for g in state.get("torsion_avg_groups", [])))
     return geometry, tuple(a[0] for a in raw)
+
+
+def mapped_geometry(reference, refs, coordinates, metal):
+    raw = dict(zip(refs, coordinates))
+    pseudo = reference.pseudo_member_mapping()
+    effective = tuple(tuple(np.mean([raw[m] for m in pseudo[r]], axis=0)) if r in pseudo
+                      else raw[r] for r in reference.effective_ref_ids)
+    return replace(reference, raw_ref_ids=refs, raw_coordinates=coordinates,
+                   effective_coordinates=effective, metal_position=tuple(metal))
 
 
 def collect_observations(state, selected=None):
@@ -153,11 +171,13 @@ class MultiConformerWorkspace:
         self.split.add(self.table_frame, weight=0)
         self.split.add(self.report_frame, weight=0)
         self.split.add(self.plot_frame, weight=1)
-        self.tree = ttk.Treeview(self.table_frame, columns=("use", "name", "mapping", "mode", "initial", "fitted"),
-                                 show="headings", height=7, selectmode="browse")
+        input_columns = ("use", "name", "mapping", "mode", "initial", "fitted")
+        self.tree = ttk.Treeview(self.table_frame, columns=(*input_columns, "interval"), displaycolumns=input_columns,
+                                 show="headings", height=7, selectmode="extended")
         for key, title, width in (("use", "Included", 65), ("name", "Conformer", 190),
                                   ("mapping", "Mapping / frame", 165), ("mode", "Population", 85),
-                                  ("initial", "Initial / fixed", 100), ("fitted", "Recorded fit", 100)):
+                                  ("initial", "Initial / fixed", 100), ("fitted", "Recorded fit", 100),
+                                  ("interval", "Interval", 142)):
             self.tree.heading(key, text=title)
             self.tree.column(key, width=width, minwidth=50, anchor="w" if key in ("name", "mapping") else "center")
         yscroll = ttk.Scrollbar(self.table_frame, command=self.tree.yview)
@@ -166,7 +186,7 @@ class MultiConformerWorkspace:
         xscroll = ttk.Scrollbar(self.table_frame, orient=tk.HORIZONTAL, command=self.tree.xview)
         xscroll.pack(side=tk.BOTTOM, fill=tk.X)
         self.tree.configure(xscrollcommand=xscroll.set)
-        ttk.Label(self.table_frame, text="Double-click or press Enter to edit a row. Shared settings and actions are in Ribbon.",
+        ttk.Label(self.table_frame, text="Double-click a row to edit. Ctrl/Shift-select mapped rows, then choose Overlay in the Ribbon.",
                   padding=(4, 2)).pack(side=tk.BOTTOM, fill=tk.X)
         self.tree.pack(fill=tk.BOTH, expand=True)
         self.tree.bind("<Double-1>", lambda _e: self.edit_selected())
@@ -278,13 +298,29 @@ class MultiConformerWorkspace:
 
     def selected_row(self):
         ids = self.tree.selection()
-        if not ids:
+        if len(ids) != 1:
             return None
         return next((c for c in self.state.get("advfit_conformers", []) if self.row_id(c) == ids[0]), None)
 
     @staticmethod
     def row_id(row):
         return row.conformer_id if isinstance(row, ConformerSnapshot) else row["conformer_id"]
+
+    def overlay_rows(self):
+        selected = set(self.tree.selection())
+        return tuple(row for row in self.state.get("advfit_conformers", []) if self.row_id(row) in selected)
+
+    def can_overlay(self):
+        rows = self.overlay_rows()
+        return len(rows) >= 2 and all(isinstance(row, ConformerSnapshot) for row in rows)
+
+    def open_overlay(self):
+        from ui.conformer_overlay import ConformerOverlay
+        if self.can_overlay():
+            try:
+                ConformerOverlay(self.state, self.overlay_rows(), self.options()["core_ids"])
+            except ValueError as exc:
+                self.error(exc)
 
     def can_run(self):
         if self.state.get("advfit_mc_running"):
@@ -329,6 +365,15 @@ class MultiConformerWorkspace:
         self.tree.delete(*self.tree.get_children())
         result = self.state.get("advfit_mc_last_result")
         fitted = dict(zip(result["conformer_ids"], result["best"]["populations"])) if result and result.get("best") else {}
+        reliability = result.get("reliability") if result else None
+        columns = self.tree["columns"]
+        self.tree.configure(displaycolumns=columns if reliability else columns[:-1])
+        intervals = {}
+        if reliability:
+            confidence = reliability["options"]["confidence"] * 100
+            self.tree.heading("interval", text=f"{confidence:g}% interval")
+            intervals = {item["conformer_id"]: population_interval_text(item)
+                         for item in reliability["bootstrap"]["intervals"]["populations"]}
         for row in self.state.get("advfit_conformers", []):
             rid = self.row_id(row)
             if isinstance(row, ConformerSnapshot):
@@ -337,9 +382,10 @@ class MultiConformerWorkspace:
                           f"{fitted[rid]:.4f}" if rid in fitted else "—")
             else:
                 values = ("Yes" if row.get("included", True) else "No", row["name"], "Needs mapping / frame", "Fit", "1", "—")
-            self.tree.insert("", "end", iid=rid, values=values)
-        if selected and self.tree.exists(selected[0]):
-            self.tree.selection_set(selected[0])
+            self.tree.insert("", "end", iid=rid, values=(*values, intervals.get(rid, "—")))
+        remaining = tuple(cid for cid in selected if self.tree.exists(cid))
+        if remaining:
+            self.tree.selection_set(remaining)
         options = self.options()
         try:
             count = len(collect_observations(self.state, options["observation_ids"]))
@@ -358,12 +404,18 @@ class MultiConformerWorkspace:
             snapshot = snapshot_from_payload(result["input_snapshot"])
             options = result["options"]
             lines = [f"Multi-Conformer · {self.current_status()} · {'Completed' if result['success'] else 'Failed'}",
-                     f"Recorded target: {options['target']} / weighting: {options['weighting']}",
+                     f"Recorded target: {options['target']} / observation weighting: {options['weighting']}",
                      f"Fixed orientation: {snapshot.orientation.euler_angles} / {snapshot.orientation.convention.value}",
                      f"Alignment: {snapshot.alignment_mode} / core Ref: {snapshot.core_ref_ids or 'none'}",
                      f"Observations: {len(snapshot.observations)} / seed: {options['seed']} / attempted starts: {len(result['runs'])}"]
             best = result.get("best")
             if best:
+                weights = best["populations"]
+                fixed = all(c.population_fixed for c in snapshot.conformers if c.included) or options["target"] == "tensor"
+                if fixed and all(np.isclose(v, 1 / len(weights), rtol=0, atol=1e-15) for v in weights):
+                    lines.insert(2, f"Frame weights: fixed, 1/{len(weights)} each")
+                else:
+                    lines.insert(2, "Frame weights: see recorded conformer conditions below")
                 lines += [f"Δχ_ax = {best['dchi_ax']:+.6g} E-32 m³ ({'fitted' if snapshot.tensor.fit_delta_chi_ax and options['target'] != 'populations' else 'fixed'})",
                           f"Δχ_rh = {best['dchi_rh']:+.6g} E-32 m³ ({'fitted' if snapshot.tensor.fit_delta_chi_rh and options['target'] != 'populations' else 'fixed'})",
                           f"RMSD = {best['rmsd']:.6g} ppm / objective = {best['objective']:.6g}", best["message"],
@@ -374,15 +426,16 @@ class MultiConformerWorkspace:
                         index = ids.index(c.conformer_id)
                         start = best["initial_populations"][index]
                         final = best["populations"][index]
-                        lines.append(f"C{index+1} {c.name}: supplied={c.initial_population:.6g}, start={start:.6g}, fitted={final:.6g} ({'fixed' if c.population_fixed or options['target']=='tensor' else 'fit'})")
+                        origin = f" · Source frame {c.parent_frame}" if c.parent_frame is not None else ""
+                        lines.append(f"C{index+1} {c.name}{origin}: supplied={c.initial_population:.6g}, start={start:.6g}, fitted={final:.6g} ({'fixed' if c.population_fixed or options['target']=='tensor' else 'fit'})")
                         lines.append(f"  Metal: {c.geometry.metal_position} Å / input frame: {c.coordinate_frame} / pseudo groups: {len(c.geometry.pseudo_members)} / torsion: {c.geometry.torsion_enabled}")
                         if snapshot.alignment_mode == "metal_centered_core":
                             lines.append(f"  Alignment core RMSD: {result['alignment'][index]['rmsd_angstrom']:.6g} Å")
                 if result.get("reliability"):
-                    lines += self.reliability_report(result["reliability"])
+                    lines += self.reliability_report(result["reliability"], {c.conformer_id: c.name for c in snapshot.conformers})
                 else:
                     lines += ["", "Reliability: not evaluated. Use Reliability in Ribbon after reviewing the fit."]
-                lines += ["", "Observation / member Ref IDs / experimental / predicted / residual (ppm)"]
+                lines += ["", "Observation / member Ref IDs / experimental PCS / predicted PCS (frame-weighted mean) / residual (predicted − experimental), ppm"]
                 for obs, pred, res in zip(snapshot.observations, best["predictions"], best["residuals"]):
                     lines.append(f"{obs.assignment or obs.observable_id}\t{obs.target.member_ref_ids}\t{obs.pcs:+.6g}\t{pred:+.6g}\t{res:+.6g}")
             else:
@@ -450,7 +503,7 @@ class MultiConformerWorkspace:
         self.canvas.draw_idle()
 
     @staticmethod
-    def reliability_report(reliability):
+    def reliability_report(reliability, names):
         bootstrap, cv = reliability["bootstrap"], reliability["cross_validation"]
         confidence = reliability["options"]["confidence"]*100
         lines = ["", "Reliability evaluation (recorded fit)",
@@ -460,16 +513,18 @@ class MultiConformerWorkspace:
             interval = item["interval"]
             text = "fixed / not estimated" if item["fixed"] else (f"[{interval[0]:+.6g}, {interval[1]:+.6g}] E-32 m³" if interval else "withheld")
             lines.append(f"  {name}: {text}")
-        for item in bootstrap["intervals"]["populations"]:
-            interval = item["interval"]
-            text = "fixed / not estimated" if item["fixed"] else (f"[{interval[0]:.4f}, {interval[1]:.4f}]" if interval else "withheld")
-            lines.append(f"  {item['conformer_id']}: {text}")
+        items = bootstrap["intervals"]["populations"]
+        width = max([len("Conformer"), *(len(names[item["conformer_id"]]) for item in items)])
+        lines.extend(["", f"{'Conformer':<{width}}  {'Recorded fit':>12}    {confidence:g}% interval"])
+        for item in items:
+            name = names[item["conformer_id"]]
+            lines.append(f"{name:<{width}}  {item['estimate']:12.4f}    {population_interval_text(item)}")
         metric = f"{cv['rmsd_ppm']:.6g} ppm" if cv["rmsd_ppm"] is not None else "unavailable"
         lines += [f"Grouped CV: {cv['successful_folds']}/{len(cv['folds'])} folds / {cv['predicted_observations']} observations / RMSD {metric}" + (" (partial)" if not cv["complete"] else "")]
         for group in reliability["suggested_groups"]:
             interval = group["bootstrap_range"]
             text = f" / descriptive range [{interval[0]:.4f}, {interval[1]:.4f}]" if interval else ""
-            lines.append(f"Similar PCS group {', '.join(group['conformer_ids'])}: combined population {group['population']:.4f}{text}")
+            lines.append(f"Similar PCS group {', '.join(names[cid] for cid in group['conformer_ids'])}: combined population {group['population']:.4f}{text}")
         lines += ["Caution: " + warning for warning in reliability["warnings"]]
         return lines
 
@@ -480,6 +535,69 @@ class MultiConformerWorkspace:
                                   "Main structure explicit Ref mapping", "main_raw_structure")
             self.mutate("advfit_conformers", list(self.state.get("advfit_conformers", [])) + [c])
         except (ValueError, RuntimeError, KeyError) as exc:
+            self.error(exc)
+
+    def use_ensemble(self, ensemble, numbers):
+        from logic.ensemble_view import active_frame_tensor
+        from logic.md_distribution import minimum_image
+
+        if self.state.get("advfit_conformers") and not messagebox.askyesno(
+                "Multi-Conformer", "Replace the current conformer inputs with the selected frames?",
+                parent=self.root):
+            return
+        alignment = "confirmed_common_frame"
+        provenance = "confirmed_common_frame:generated_scan"
+        if ensemble.imported:
+            common = messagebox.askyesnocancel(
+                "Frame alignment", "Do these frames already share molecular axes?\n\n"
+                "Yes: use the existing axes.\nNo: specify alignment core Refs in Fit settings.",
+                parent=self.root)
+            if common is None:
+                return
+            alignment = "confirmed_common_frame" if common else "metal_centered_core"
+            provenance = "confirmed_common_frame:user_verified" if common else "raw_for_core:ensemble"
+
+        try:
+            reference, elements = current_geometry(self.state)
+            refs = reference.raw_ref_ids
+            if (set(refs) != set(ensemble.sampler.refs)
+                    or tuple(ensemble.graph.atom(r).element for r in refs) != elements):
+                raise ValueError("Ensemble Ref/element mapping differs from the current structure.")
+            order = [ensemble.sampler.index[r] for r in refs]
+            metal_idx = refs.index(self.state["metal_ref_id"])
+            cell = getattr(ensemble.source_index, "cell", None)
+            if (ensemble.imported and cell is None
+                    and "xdatcar" in Path(self.state.get("current_structure_path") or "").name.lower()):
+                raise ValueError("Reopen the original XDATCAR to restore the periodic cell before fitting.")
+            rows = []
+            for n in numbers:
+                xyz = ensemble.result_xyz(n)[order]
+                metal = xyz[metal_idx]
+                if cell is not None:
+                    xyz = metal + minimum_image(xyz - metal, cell)
+                raw = tuple(map(tuple, xyz))
+                geometry = mapped_geometry(reference, refs, raw, metal)
+                name = f"Generated frame {n}"
+                parent_frame = self.state.get("structure_frame_number")
+                if ensemble.imported:
+                    name = f"Source frame {n}"
+                    comment = ensemble.xyz_metadata.get(n, {}).get("comment", "")
+                    generated, origin = xyz_scan_frames(comment)
+                    parent_frame = origin if generated else None
+                    if generated:
+                        name = f"Generated frame {generated} (XYZ #{n})"
+                rows.append(ConformerSnapshot(
+                    str(uuid4()), name, geometry, elements, "Ensemble Ref mapping", provenance,
+                    initial_population=1 / len(numbers), population_fixed=True, source_frame=n, parent_frame=parent_frame,
+                    source_path=(self.state.get("current_structure_path") or "") if ensemble.imported else ""))
+            tensor = active_frame_tensor(self.state)
+            options = dict(self.options(), target="tensor", alignment=alignment,
+                           fit_ax=True, fit_rh=tensor.rhombic_enabled, dchi_ax=tensor.dchi_ax,
+                           dchi_rh=tensor.dchi_rh if tensor.rhombic_enabled else 0.)
+            self.mutate("advfit_mc_options", options)
+            self.mutate("advfit_conformers", rows)
+            self.show_inputs()
+        except (ValueError, KeyError, TypeError) as exc:
             self.error(exc)
 
     def add_frames(self, index, numbers):
@@ -665,7 +783,7 @@ class MultiConformerWorkspace:
             "input.use_current": self.use_current, "input.load_xyz": self.load_xyz,
             "input.clear": self.clear, "input.remove": self.remove_selected,
             "input.configure": self.edit_selected, "input.observations": self.select_observations,
-            "input.validate": self.validate, "parameters.settings": self.settings,
+            "input.validate": self.validate, "input.overlay": self.open_overlay, "parameters.settings": self.settings,
             "parameters.fit_ax": lambda: self.toggle_parameter("fit_ax"),
             "parameters.fit_rh": lambda: self.toggle_parameter("fit_rh"),
             "results.reliability": self.reliability_settings,
@@ -764,18 +882,14 @@ class MultiConformerWorkspace:
                     raw_map = dict(zip(refs, [a[1:4] for a in atoms]))
                     metal_ref = fields["Metal Ref (or blank for XYZ)"].get().strip()
                     metal = raw_map[int(metal_ref)] if metal_ref else tuple(float(x) for x in fields["Metal XYZ (Å)"].get().split())
-                    pseudo = reference.pseudo_member_mapping()
-                    effective = []
-                    for rid in reference.effective_ref_ids:
-                        effective.append(tuple(np.mean([raw_map[m] for m in pseudo[rid]], axis=0)) if rid in pseudo else tuple(raw_map[rid]))
-                    geometry = replace(reference, raw_ref_ids=refs, raw_coordinates=tuple(tuple(a[1:4]) for a in atoms),
-                                       effective_coordinates=tuple(effective), metal_position=tuple(metal))
+                    geometry = mapped_geometry(reference, refs, tuple(tuple(a[1:4]) for a in atoms), metal)
                     updated = ConformerSnapshot(self.row_id(row), name, geometry, tuple(a[0] for a in atoms),
                                                 "User-confirmed explicit Ref mapping",
                                                 "raw_for_core:user_verified" if frame.get().startswith("Raw") else "confirmed_common_frame:user_verified",
                                                 coordinate_frame="tensor" if frame.get() == "Already tensor-oriented" else "structure",
                                                 source_hash=row.source_hash if mapped else row["source_hash"],
                                                 source_path=source_path, source_frame=source_frame,
+                                                parent_frame=row.parent_frame if mapped else None,
                                                 included=included.get(), initial_population=population, population_fixed=fixed.get())
                 rows = [updated if self.row_id(c) == self.row_id(row) else c for c in self.state.get("advfit_conformers", [])]
                 self.mutate("advfit_conformers", rows)

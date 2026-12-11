@@ -794,9 +794,89 @@ def classify_residual_tag(state, residual):
 
 #================================================
 
+def _extreme_frame(numbers, predictions, extreme):
+    matches = tuple(n for n, value in zip(numbers, predictions) if abs(value - extreme) <= 1e-12)
+    return _format_extreme_frames(matches, len(numbers))
+
+
+def _format_extreme_frames(matches, count):
+    if len(matches) == count:
+        return "All", ()
+    if len(matches) == 1:
+        return f"#{matches[0]}", ()
+    if len(matches):
+        return f"#{matches[0]} (of {len(matches)})", tuple(matches)
+    return "", ()
+
+
+def display_ensemble_table(state):
+    """Project frame-local calculations onto existing Ref rows, preserving source calculations."""
+    summary = state.get("ensemble_summary", lambda: None)()
+    frames = [summary.reference] if summary else state.get("ensemble_table_frames", lambda: [])()
+    source = state.get("_ensemble_source_cells", {})
+    mean_mode = summary is not None or len(frames) > 1
+    configure = state.get("configure_frame_columns")
+    if configure:
+        configure(mean_mode)
+    ties = {}
+    state["_pcs_frame_ties"] = ties
+    if not frames and not source:
+        return
+    tree = state["tree"]
+    residuals = state["_main_row_residuals"]
+    if frames:
+        numbers = [frame["number"] for frame in frames]
+        indices = [{ref: i for i, ref in enumerate(frame["ref_ids"])} for frame in frames]
+    for ref, item in state["row_by_id"].items():
+        values = list(tree.item(item, "values"))[:8]
+        extra = [""] * 5 if mean_mode else []
+        if frames:
+            if item not in source:
+                source[item] = tuple(values[2:7])
+            cells = [""] * 5
+            pcs = None
+            if summary and ref in summary.index:
+                i = summary.index[ref]
+                pcs = summary.pcs[i]
+                cells[3:] = [f"{summary.gax[i]:.6f}", f"{pcs:.3f}"]
+                if np.isfinite(pcs):
+                    (low, minima), (high, maxima) = summary.pcs_extrema[ref]
+                    extra = [f"{low:+.3f}", "", f"{high:+.3f}", "", f"{high-low:.3f}"]
+                    for pos, col, matches in ((1, "Min frame", minima), (3, "Max frame", maxima)):
+                        extra[pos], tied_frames = _format_extreme_frames(matches, summary.count)
+                        if tied_frames:
+                            ties[item, col] = tied_frames
+            elif not summary and all(ref in index for index in indices):
+                if len(frames) == 1:
+                    xyz = frames[0]["coords"][indices[0][ref]]
+                    cells[:3] = [f"{value:.6f}" for value in xyz]
+                gax = sum(frame["gax"][ref] for frame in frames) / len(frames)
+                predictions = [frame["pcs"][ref] for frame in frames]
+                pcs = sum(predictions) / len(frames)
+                cells[3:] = [f"{gax:.6f}", f"{pcs:.3f}" if mean_mode else f"{pcs: .2f}"]
+                if mean_mode and np.isfinite(pcs):
+                    low, high = min(predictions), max(predictions)
+                    extra = [f"{low:+.3f}", "", f"{high:+.3f}", "", f"{high-low:.3f}"]
+                    for pos, col, extreme in ((1, "Min frame", low), (3, "Max frame", high)):
+                        extra[pos], matches = _extreme_frame(numbers, predictions, extreme)
+                        if matches:
+                            ties[item, col] = matches
+        else:
+            cells = source[item]
+            pcs = state["pcs_by_id"].get(ref)
+        values[2:7] = cells
+        observed = state.get("delta_exp_values", {}).get(ref)
+        residual = pcs - observed if pcs is not None and observed is not None else None
+        residuals[item] = residual
+        tags = tuple(t for t in tree.item(item, "tags") if t not in {"ok", "warn", "bad", "none"})
+        tree.item(item, values=values + extra, tags=tags + classify_residual_tag(state, residual))
+    state["_ensemble_source_cells"] = source if frames else {}
+
+
 def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
     """Update Main ``pcs_by_id`` with the active prediction-model policy."""
     tree = state['tree']
+    state.pop("_ensemble_source_cells", None)
     # 모든 행 비우기
     for r in tree.get_children():
         tree.delete(r)
@@ -919,6 +999,13 @@ def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
         state['row_by_id'][ref_id] = item
         state['_main_row_residuals'][item] = residual
 
+    display_ensemble_table(state)
+    frame_var = state.get("ensemble_frame_var")
+    context = state.get("selection_context")
+    if context and frame_var and frame_var.get() != "Source":
+        from logic.selection_context import apply_context_to_tree
+        apply_context_to_tree(state, context)
+
     # push delta_pcs to NMR spectrum window if it exists
     push_layers_to_nmr_if_open(state)
 
@@ -928,7 +1015,7 @@ def on_delta_entry_change(state, event, delta_exp_values, plot_cartesian_graph_f
     if not sel: return
     item = sel[0]
     col = tree.identify_column(event.x)
-    if col != '#8':  # δ_Exp 컬럼
+    if not col or tree.column(col, "id") != "δ_Exp":
         return
 
     cur = tree.set(item, col)

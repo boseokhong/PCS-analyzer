@@ -22,7 +22,8 @@ DOCUMENT_LOCAL_KEY_MANIFEST: dict[str, tuple[str, ...]] = {
         "atom_data_eff", "atom_ids_eff", "metal_ref_id", "x0", "y0", "z0",
         "ref_label_overrides", "symavg_pseudo_ref_ids", "symavg_records",
         "symavg_members_by_pseudo_id", "structure_graph", "pcsp_table_atoms_snapshot",
-        "current_structure_path", "current_project_source_path", "structure_frame_number",
+        "structure_cell", "atom_display_mode", "atom_display_radius", "atom_display_refs",
+        "current_structure_path", "current_project_source_path", "structure_frame_number", "imported_ensemble", "motion_scan",
     ),
     "pcs_data": (
         "delta_exp_values", "delta_obs_values", "delta_dia_values",
@@ -76,7 +77,7 @@ DOCUMENT_TK_VARIABLE_KEYS = (
     "symavg_keep_original_var", "torsion_avg_enabled_var",
     "torsion_avg_detection_mode_var", "torsion_avg_keep_reference_var",
     "torsion_avg_planarity_var", "residual_color_enabled_var",
-    "plot_force_origin_var", "diag_fit_intercept_var", "fit_mode_var", "axis_mode_var",
+    "plot_mean_frames_var", "plot_force_origin_var", "diag_fit_intercept_var", "fit_mode_var", "axis_mode_var",
     "fit_use_visible_var", "fit_dchi_var", "fit_dchi_rh_var", "fit_global_search_var",
     "fit_use_current_tensor_var", "fit_weighting_var", "plot3d_color_mode_var",
     "plot3d_show_labels_var", "projection_mode_var", "projection_r_var",
@@ -87,7 +88,7 @@ DOCUMENT_TK_VARIABLE_KEYS = (
 )
 
 DOCUMENT_ENTRY_KEYS = (
-    "tensor_entry", "pcs_min_entry", "pcs_max_entry", "pcs_interval_entry",
+    "tensor_entry", "pcs_min_entry", "pcs_max_entry", "pcs_interval_entry", "plot_radius_entry",
     "angle_x_entry", "angle_y_entry", "angle_z_entry",
 )
 
@@ -115,6 +116,7 @@ _DEFAULT_TK_VALUES: dict[str, Any] = {
     "torsion_avg_keep_reference_var": False,
     "torsion_avg_planarity_var": 0.10,
     "residual_color_enabled_var": False,
+    "plot_mean_frames_var": False,
     "plot_force_origin_var": False,
     "diag_fit_intercept_var": False,
     "fit_mode_var": "theta_alpha_multi",
@@ -482,6 +484,7 @@ def default_document_data(state: Mapping[str, Any]) -> dict[str, Any]:
         "tensor_entry": str(cfg.get("default_dchi_ax", -2.0)),
         "pcs_min_entry": str(cfg.get("default_pcs_min", -10.0)),
         "pcs_max_entry": str(cfg.get("default_pcs_max", 10.0)),
+        "plot_radius_entry": "10",
         "pcs_interval_entry": str(cfg.get("default_pcs_interval", 0.5)),
         "angle_x_entry": "0.0",
         "angle_y_entry": "0.0",
@@ -577,6 +580,12 @@ def capture_active_document(
     for key in ("_visibility_selected_elements", "_visibility_selected_ligands"):
         if key in state:
             values[key] = _copy(state.get(key))
+    capture = state.get("capture_imported_ensemble")
+    if capture:
+        values.pop("imported_ensemble", None)
+        ensemble = capture()
+        if ensemble is not None:
+            values["imported_ensemble"] = ensemble
     document.replace_data(values)
     return document
 
@@ -674,6 +683,12 @@ def hydrate_active_document(
             restore_active_document_selection(state)
         except Exception:
             pass
+        restore = state.get("restore_imported_ensemble")
+        if restore:
+            restore(values.get("imported_ensemble"))
+        restore_scan = state.get("restore_motion_scan")
+        if restore_scan:
+            restore_scan(values.get("motion_scan"))
         refresh_active_document_commands(state)
 
 
@@ -731,6 +746,7 @@ def _clear_document_presentations(state: MutableMapping[str, Any]) -> None:
 def _refresh_legacy_views(state: MutableMapping[str, Any]) -> None:
     for key, pass_state in (
         ("apply_symavg_to_state", True),
+        ("refresh_averaging_status", False),
         ("create_checklist", True),
         ("update_graph", False),
         ("plot_cartesian", True),

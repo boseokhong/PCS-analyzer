@@ -29,8 +29,17 @@ def open_pcs_plot_popup(state):
     win.title(active_document_title(state, "2D PCS"))
     win.geometry("620x700")
 
+    from tkinter import ttk
+    from ui.atom_display import add_scope_button
+    controls = ttk.Frame(win)
+    win.columnconfigure(0, weight=1)
+    win.rowconfigure(1, weight=1)
+    controls.grid(row=0, column=0, sticky="ew")
+    add_scope_button(controls, state, hide_empty_toolbar=True)
+    if "add_ensemble_frame_control" in state:
+        state["add_ensemble_frame_control"](controls)
     frame = tk.Frame(win)
-    frame.pack(fill=tk.BOTH, expand=True)
+    frame.grid(row=1, column=0, sticky="nsew")
 
     # Embed directly: pyplot.figure() also creates an independent hidden Tk root
     # whose lifetime outlasts this popup and keeps the mainloop alive on exit.

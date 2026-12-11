@@ -17,6 +17,75 @@ different workflow; this tutorial does not optimize orientation or metal positio
 
 To import your own multi-frame XYZ or ORCA output, open it from **Load Structure** or the Multi-Conformer input command. Check the desired geometries and choose **Add to Multi-Conformer**. Double-click each added row to review Ref mapping and its metal/frame. When element order matches the main structure, the editor proposes file row order. Verify equivalent-looking atoms individually before confirming.
 
+## Compare mapped geometries
+
+In the Navigator, **Select all** and **Clear all** update the Set column for
+the whole file. The highlighted frame continues to control the 3D preview.
+
+The 3D overlay initially draws bond skeletons, with small dots for isolated atoms.
+Enable **Atom markers** to show atoms in each frame's color. For a dense selection,
+enable **Atom trajectory cloud** to keep the reference skeleton and overlay the
+sampled atom positions from every selected frame as translucent points. Each frame
+contributes once in the current alignment, independent of fit populations.
+
+Enable **Density surface** for a reference skeleton and translucent position
+surfaces. Choose heavy atoms, all atoms, the clicked Ref, or heavy atoms plus
+that Ref. Cloud and markers can be displayed at the same time. Coverage sets
+the approximate fraction of smoothed samples enclosed by each surface;
+opacity controls visibility. Each group is normalized separately on a 0.35 Å
+grid. **Style → Mesh** displays the triangle edges in the overlay and its Figure
+view, with the same coverage and opacity. Refresh an existing Figure to see the change.
+Gaussian smoothing uses σ = 0.50 Å. An optimization trajectory shows
+positions visited along the optimization path. These surfaces use the frames
+selected in the overlay and their current alignment.
+
+For long trajectories choose **Load Structure → Geometry Navigator → Trajectory
+density…**. Opening an extracted VASP **XDATCAR** shows the frame list and
+3D preview first. Browse to the desired frame, then choose **Trajectory density…**
+to use it as the reference for density analysis over the full trajectory.
+Fixed orthogonal cells with Direct coordinates and a positive scale are supported.
+Use the reference structure to pick **Center**, **Core**, **Density** and **Extra Ref**.
+Hover to see the element and file ID, drag to rotate, and scroll to zoom. Clicking
+**Around center** after choosing a center fits the preview to its local environment.
+Choose a radius in Å or return to **All atoms**; selections outside the visible
+radius still contribute to the calculation. Clicking an atom
+sets the center or extra Ref; for core and density it toggles membership. To start
+a density selection from scratch, choose **Density → Clear group**. The editable
+ID fields and selection rings follow each other. Include the extra Ref in Density.
+Changing the reference frame loads its structure for picking. Ensure atom identity
+and file order are consistent throughout the run. Positions in a periodic cell
+use the nearest image around the center; choose a compact group within its cell.
+**Show density figure** reads all frames sequentially, retains the reference
+skeleton and two or fewer density grids, and leaves Multi-Conformer inputs alone.
+Change Surface/Mesh, coverage or opacity and press the same button to reuse the
+grids. XYZ/ORCA coordinates are used as supplied (no periodic cell correction).
+
+Choose **Figure view…** to render the current layers and viewing angle with
+PyVista. The white-background preview fits the whole structure and includes the
+legend. In single-reference views the reference sticks are colored by element.
+After changing the overlay, choose **Refresh from overlay**. **Save PNG…**
+exports the displayed snapshot at 300 dpi.
+
+In the Multi-Conformer input table, Ctrl-click individual rows or Shift-click a
+range, then choose **Data → Overlay…** in the Multi-Conformer Ribbon. Select at
+least two mapped rows. Comparison includes selected rows even when their fit
+inclusion is off. Each window compares a snapshot of the selection.
+
+Start with **Original coordinates** to inspect the raw Cartesian coordinates in Å.
+For **Metal-centered core**, choose a reference conformer and enter at least
+three distinct, non-collinear mapped core Ref IDs. Press **Apply alignment**.
+The display centres each structure on its own metal and uses a proper rotation
+to match its core to the reference. Core alignment requires structure-frame
+coordinates. These display controls leave fit settings and source coordinates
+unchanged.
+
+Click an atom to highlight the same raw Ref in every conformer. **2D projection…**
+opens the Projection Viewer for this comparison. Both φ/cos(θ) and Mollweide
+show directions relative to each geometry's metal in the comparison axes. A
+site at the metal has no direction and is omitted. Colors and Ref selection
+are shared with the 3D window. Previews above 300 atoms per structure show
+atoms only.
+
 ## 1. Get the demo projects
 
 Use `examples/multi_conformer_demo/` from the source checkout or portable release:

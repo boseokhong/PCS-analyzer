@@ -169,9 +169,9 @@ def install_rhombicity_control_layout(state, host, inputs, rotation, summary, st
             first_separator.grid(row=0, column=1, sticky="ns", padx=8, pady=3)
             status.grid(row=0, column=2, columnspan=3, sticky="e", pady=0)
             row_separator.grid(row=1, column=0, columnspan=5, sticky="ew", pady=(5, 0))
-            middle.grid(row=2, column=0, columnspan=5, sticky="ew", padx=0, pady=(5, 0))
+            middle.grid(row=2, column=0, columnspan=5, sticky="w", padx=0, pady=(5, 0))
         else:
-            middle.grid(row=1, column=0, columnspan=5, sticky="ew", padx=0, pady=(5, 0))
+            middle.grid(row=1, column=0, columnspan=5, sticky="w", padx=0, pady=(5, 0))
             row_separator.grid(row=2, column=0, columnspan=5, sticky="ew", pady=(5, 0))
             status.grid(row=3, column=0, columnspan=5, sticky="e", pady=(5, 0))
     host.bind("<Configure>", layout, add="+")

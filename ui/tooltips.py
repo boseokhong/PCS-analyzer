@@ -20,8 +20,9 @@ def command_tooltip_text(command) -> str:
 class ToolTip:
     """Delayed plain-text tooltip with safe widget-lifecycle cleanup."""
 
-    def __init__(self, widget, text="", delay=550, wraplength=340):
+    def __init__(self, widget, text="", delay=550, wraplength=340, *, at_pointer=False):
         self.widget = widget
+        self.at_pointer = at_pointer
         self.text = str(text or "")
         self.delay = max(0, int(delay))
         self.wraplength = max(120, int(wraplength))
@@ -37,6 +38,13 @@ class ToolTip:
         self.text = str(text or "")
         if self.tipwindow is not None:
             self.hide()
+
+    def set_hover_text(self, text):
+        """Switch a tooltip as the pointer moves between regions of one widget."""
+        if text != self.text:
+            self.hide()
+            self.update_text(text)
+            self._schedule()
 
     def _schedule(self, _event=None):
         if self._destroyed or not self.text:
@@ -62,6 +70,9 @@ class ToolTip:
         try:
             x = self.widget.winfo_rootx() + 12
             y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+            if self.at_pointer:
+                x, y = self.widget.winfo_pointerxy()
+                x, y = x + 12, y + 15
             root = self.widget.winfo_toplevel()
             variant = getattr(root, "_theme_variant", "light")
             font = (getattr(root, "_app_fonts", {}) or {}).get(

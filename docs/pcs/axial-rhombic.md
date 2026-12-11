@@ -183,3 +183,21 @@ See:
 - [Tensor Conventions](tensor-conventions.md)
 - [Residual Analysis](../diagnostics/residual-analysis.md)
 - [Rhombicity Diagnostics](../diagnostics/rhombicity.md)
+
+### Regression across selected ensemble frames
+
+With two or more frames selected in Ensemble, enable **Use mean of selected frames**
+in the G_ax regression ribbon. Each assigned Ref contributes one experimental
+shift and its equally weighted mean G_ax across all selected frames. Symmetry
+averaging, when enabled, is applied within each frame first. The table's mean
+setting is independent. Selecting a single frame temporarily switches both calculations to that frame.
+Selecting multiple frames again restores each option to its previous setting.
+
+Save Table includes frame provenance, selection, frame weighting, and the active frame in both CSV tables and Excel sheets for an ensemble frame. In mean mode the Rhombicity export includes the minimum and maximum PCS and their frame numbers for each tensor model. Tied frames are listed together; All denotes the entire selection.
+
+For ensemble data, Plot Results and its points CSV identify the source, selected frames and active frame. Reopened scan XYZs retain their generated numbering when their comments provide it.
+
+Plot Results reports the geometry used alongside the existing regression
+statistics. The confidence interval is conditional on the selected ensemble;
+the selected point's G_ax SD describes variation across frames. Fit residual
+uses the regression prediction, while mean tensor PCS uses the current tensor.

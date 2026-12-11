@@ -5,6 +5,9 @@ continue an analysis. A **.pcsw workspace** remembers which saved projects to
 open and which document is active. Tables, figures and XYZ exports serve
 reporting or exchange; they do not replace a project.
 
+The project saves the 2D PCS plot radius and the structural viewers’ atom scope.
+Older files open at 10 Å with the full-frame scope.
+
 ## Saving a project
 
 Commands are available in **File** and the **Home** Ribbon. The active document
@@ -235,3 +238,19 @@ Prefer application controls to editing project files by hand.
 
 See [File Formats and reproducibility](reference/file-formats.md#reproducing-an-analysis)
 and [Quick Start](quick-start.md#9-save-the-project).
+
+### Imported Ensemble frames
+
+Projects embed the imported frames in source row order, along with their original
+frame numbers, current frame, overlay selection, selected Refs, table mean and
+G_ax regression mean. Reopening recalculates the results using the project
+tensor and assignments. The embedded frames remain usable after the source
+moves. New projects also retain each imported XYZ comment verbatim for re-export,
+including the original atom columns for extended XYZ property layouts. For older
+projects these comments can be recovered when the matching source is available.
+Browsing additional source frames and full-file trajectory density
+require the original file. For generated motion scans, the project stores the selected rotations in
+application order, including their axis and moving Ref IDs and their start,
+end and step angles in degrees. Open **Ensemble → Motions** and choose
+**Generate structures** to regenerate frames from the embedded source structure.
+Generated coordinates and sensitivity maps are calculated on demand.

@@ -99,10 +99,13 @@ class ConformerSnapshot:
     population_fixed: bool = False
     source_path: str = ""
     source_frame: int | None = None
+    parent_frame: int | None = None
 
     def __post_init__(self):
         if self.source_frame is not None and (type(self.source_frame) is not int or self.source_frame < 1):
             raise ValueError("Source frame must be a positive integer")
+        if self.parent_frame is not None and (type(self.parent_frame) is not int or self.parent_frame < 1):
+            raise ValueError("Parent frame must be a positive integer")
         if not self.conformer_id.strip() or not self.mapping_provenance.strip():
             raise ValueError("stable conformer ID and confirmed mapping provenance are required")
         if not self.frame_provenance.strip() or self.coordinate_frame not in ("structure", "tensor"):
@@ -199,8 +202,17 @@ def _core_coordinates(conformer, refs):
 def _alignment(conformer, reference, snapshot):
     if snapshot.alignment_mode == "confirmed_common_frame":
         return np.eye(3), 0.0
-    source = _core_coordinates(conformer, snapshot.core_ref_ids)
-    target = _core_coordinates(reference, snapshot.core_ref_ids)
+    return metal_centered_core_alignment(conformer, reference, snapshot.core_ref_ids)
+
+
+def metal_centered_core_alignment(conformer, reference, refs):
+    """Proper row rotation around each metal and RMSD over the supplied core."""
+    if len(set(refs)) < 3 or len(refs) != len(set(refs)):
+        raise ValueError("Choose at least three distinct core Ref IDs")
+    if any(c.coordinate_frame != "structure" for c in (conformer, reference)):
+        raise ValueError("Core alignment requires structure-frame coordinates")
+    source = _core_coordinates(conformer, refs)
+    target = _core_coordinates(reference, refs)
     u, _, vt = np.linalg.svd(source.T @ target)
     correction = np.eye(3)
     correction[-1, -1] = np.linalg.det(u @ vt)

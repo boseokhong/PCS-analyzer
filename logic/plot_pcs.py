@@ -128,6 +128,20 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     if rotated_coords is None and state.get("atom_data"):
         rotated_coords = state.get("_pcs_last_rotated_coords")
 
+    ids = state.get("current_selected_ids", []) or []
+    ref_polar = state.get("torsion_reference_polar_data", []) or []
+    frame = state.get("ensemble_frame_data", lambda: None)()
+    if state.get("ensemble_overlay_active", lambda: False)():
+        polar_data, rotated_coords, ids, ref_polar = [], [], [], []
+    elif frame is not None:
+        ids = frame["ref_ids"]
+        polar_data = list(zip(frame["labels"], frame["radius"], frame["theta"]))
+        rotated_coords = frame["coords"].tolist()
+        ref_polar = []
+    elif state.get("atom_display_mode", "Full frame") != "Full frame" and state.get("atom_data"):
+        from logic.atom_display import scoped_polar_data
+        polar_data, rotated_coords, ids, ref_polar = scoped_polar_data(state)
+
     # Bond drawing
     # - Bond detection still uses real 3D distances from rotated_coords.
     # - The color-splitting midpoint is computed in the displayed 2D polar plane,
@@ -230,7 +244,6 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     # Optional reference-structure overlay for enabled torsional fragments.
     # Reference positions are filled element-coloured markers; averaged positions
     # below are hollow markers of the same element colour.
-    ref_polar = state.get("torsion_reference_polar_data", []) or []
     if ref_polar:
         for ref_atom, rr, th in ref_polar:
             th_plot = np.pi - th if (plot_90 and th > np.pi / 2) else th
@@ -249,8 +262,6 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     click_pairs = []
 
     selected_ref = ensure_selection_hub(state).context.primary_ref_id
-
-    ids = state.get("current_selected_ids", []) or []
 
     pseudo_ref_ids = state.get("symavg_pseudo_ref_ids", None)
     if pseudo_ref_ids is None:
@@ -339,13 +350,20 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                 )
             click_pairs.append((pt, ref_id))
 
-    r_ticks = [0, 2, 4, 6, 8, 10]
+    entry = state.get("plot_radius_entry")
+    try:
+        limit = float(entry.get()) if entry is not None else 10.0
+    except (ValueError, TypeError):
+        limit = 10.0
+    if not np.isfinite(limit) or limit <= 0:
+        limit = 10.0
+    r_ticks = np.linspace(0, limit, 6)
     ax.set_yticks(r_ticks)
-    ax.set_yticklabels([f"{r} Å" for r in r_ticks])
+    ax.set_yticklabels([f"{r:g} Å" for r in r_ticks])
     ax.tick_params(axis="y", labelsize=plot_tick)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
-    ax.set_ylim(0, 10)
+    ax.set_ylim(0, limit)
     ax.set_thetamax(90 if plot_90 else 180)
 
     leg = ax.legend(
@@ -402,21 +420,26 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                                   markersize=6.0, label="CF₃ avg"))
 
     if avg_handles:
+        compact = not plot_90 and len(avg_handles) == 4
+        legend_scale = 0.85 if compact else 1.0
+        legend_size = plot_legend * legend_scale
+        legend_y = 0.0 if plot_90 else (-0.12 if compact else -0.1)
         avg_leg = ax.legend(
             handles=avg_handles,
-            fontsize=plot_legend,
-            loc="lower center",
-            bbox_to_anchor=(0.75, -0.1),
+            markerscale=legend_scale,
+            fontsize=legend_size,
+            loc="upper center" if plot_90 else "lower center",
+            bbox_to_anchor=(0.75, legend_y),
             frameon=True,
             framealpha=0.85,
             handletextpad=0.6,
-            labelspacing=0.4,
+            labelspacing=0.5 if compact else 0.4,
             borderpad=0.4,
-            borderaxespad=0.3,
+            borderaxespad=0.7 if plot_90 else 0.3,
         )
         avg_leg.set_title(
             "Averaging",
-            prop={"size": plot_legend, "weight": "bold"}
+            prop={"size": legend_size, "weight": "bold"}
         )
 
     # Disconnect previous click handler for this specific figure
@@ -429,7 +452,11 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                 pass
             state[store_click_key] = None
 
+    from ui.ensemble_overlay_plot import draw_overlay
+    pick_overlay = draw_overlay(state, ax, "polar")
     def on_click(event):
+        if pick_overlay and pick_overlay(event):
+            return
         if event.inaxes != ax:
             return
         for artist, ref_id in click_pairs:

@@ -65,14 +65,18 @@ def save_to_csv(pcs_values, theta_values, tensor, base_path, polar_data, geom_va
     return pcs_path, atoms_path
 
 def export_table_to_excel(tree, file_path):
-    cols = ('Ref', 'Atom', 'X', 'Y', 'Z', 'G_ax', 'δ_PCS', 'δ_Exp')
-    data = [tree.item(i)["values"] for i in tree.get_children()]
-    pd.DataFrame(data, columns=cols).to_excel(file_path, index=False)
+    _main_table_df(tree).to_excel(file_path, index=False)
 
 def export_table_to_csv(tree, file_path):
-    cols = ('Ref', 'Atom', 'X', 'Y', 'Z', 'G_ax', 'δ_PCS', 'δ_Exp')
-    data = [tree.item(i)["values"] for i in tree.get_children()]
-    pd.DataFrame(data, columns=cols).to_csv(file_path, index=False, encoding="utf-8-sig")
+    _main_table_df(tree).to_csv(file_path, index=False, encoding="utf-8-sig")
+
+def _main_table_df(tree):
+    columns = tuple(tree["columns"])
+    frame = _tree_to_df(tree, columns)
+    if "Min PCS" in columns:
+        return frame.loc[:, list(tree["displaycolumns"])].rename(columns={"δ_PCS": "Mean PCS"})
+    return frame
+
 
 def _tree_to_df(tree, cols):
     """Treeview -> DataFrame (values 그대로)."""
@@ -83,23 +87,76 @@ def _tree_to_df(tree, cols):
 _RH_COLS = ("Ref", "Atom", "r", "theta(deg)", "phi(deg)",
             "Gi_ax", "Gi_rh", "δ_PCS(ax)", "δ_PCS(ax+rh)", "δ_Exp", "res(ax)", "res(ax+rh)")
 
-def export_tables_to_excel(main_tree, file_path, rh_tree=None):
+def _rh_table_df(tree):
+    if "Range(ax)" in tree["columns"]:
+        frame = _tree_to_df(tree, tree["columns"])
+        return frame.loc[:, list(tree["displaycolumns"])].rename(
+            columns={"δ_PCS(ax)": "Mean PCS(ax)", "δ_PCS(ax+rh)": "Mean PCS(ax+rh)"})
+    return _tree_to_df(tree, _RH_COLS)
+
+
+def frame_list_text(numbers):
+    """Preserve order and compress long consecutive runs for trajectory exports."""
+    values = list(numbers)
+    parts = []
+    start = 0
+    while start < len(values):
+        end = start + 1
+        while end < len(values) and values[end] == values[end-1] + 1:
+            end += 1
+        if end - start >= 4:
+            parts.append(f"{values[start]}–{values[end-1]}")
+        else:
+            parts.extend(str(n) for n in values[start:end])
+        start = end
+    return ", ".join(parts)
+
+
+def _ensemble_export_df(tree, context, *, rhombic=False):
+    df = _rh_table_df(tree) if rhombic else _main_table_df(tree)
+    if not context:
+        return df
+    summary = context["summary"]
+    if summary is not None:
+        refs = [int(ref) for ref in df["Ref"]]
+        frame_ids = context["frame_ids"]
+
+        def frame_text(matches):
+            if len(matches) == summary.count:
+                return "All"
+            return frame_list_text(frame_ids[n] for n in matches)
+
+        if rhombic:
+            for model in ("ax", "ax+rh"):
+                bounds = [summary.rh_ranges[ref, f"Range({model})"] for ref in refs]
+                for i, side in enumerate(("Min", "Max")):
+                    df[f"{side} PCS({model})"] = [pair[i][0] for pair in bounds]
+                    df[f"{side} frame({model})"] = [frame_text(pair[i][1]) for pair in bounds]
+        else:
+            for i, side in enumerate(("Min", "Max")):
+                df[f"{side} frame"] = [frame_text(summary.pcs_extrema[ref][i][1])
+                                       if ref in summary.index else "" for ref in refs]
+    for column, value in context["metadata"].items():
+        df[column] = value
+    return df
+
+
+def export_tables_to_excel(main_tree, file_path, rh_tree=None, *, context=None):
     """
     Save table 버튼용:
     - 메인 테이블은 항상 저장 (sheet: 'Table')
     - rh_tree가 있고 데이터가 있으면 Rhombicity 시트를 추가 저장
     """
-    main_cols = ('Ref', 'Atom', 'X', 'Y', 'Z', 'G_ax', 'δ_PCS', 'δ_Exp')
-    main_df = _tree_to_df(main_tree, main_cols)
+    main_df = _ensemble_export_df(main_tree, context)
 
     with pd.ExcelWriter(file_path) as writer:
         main_df.to_excel(writer, sheet_name='Table', index=False)
 
         if rh_tree is not None and len(rh_tree.get_children()) > 0:
-            rh_df = _tree_to_df(rh_tree, _RH_COLS)
+            rh_df = _ensemble_export_df(rh_tree, context, rhombic=True)
             rh_df.to_excel(writer, sheet_name='Rhombicity', index=False)
 
-def export_tables_to_csv(main_tree, file_path, rh_tree=None):
+def export_tables_to_csv(main_tree, file_path, rh_tree=None, *, context=None):
     """
     Save table 버튼용 (CSV):
     - <base>_table.csv 는 항상 저장
@@ -109,14 +166,13 @@ def export_tables_to_csv(main_tree, file_path, rh_tree=None):
     import os
     base, _ = os.path.splitext(file_path)
 
-    main_cols = ('Ref', 'Atom', 'X', 'Y', 'Z', 'G_ax', 'δ_PCS', 'δ_Exp')
-    main_df = _tree_to_df(main_tree, main_cols)
+    main_df = _ensemble_export_df(main_tree, context)
     table_path = base + "_table.csv"
     main_df.to_csv(table_path, index=False, encoding="utf-8-sig")
 
     rh_path = None
     if rh_tree is not None and len(rh_tree.get_children()) > 0:
-        rh_df = _tree_to_df(rh_tree, _RH_COLS)
+        rh_df = _ensemble_export_df(rh_tree, context, rhombic=True)
         rh_path = base + "_rhombicity.csv"
         rh_df.to_csv(rh_path, index=False, encoding="utf-8-sig")
 

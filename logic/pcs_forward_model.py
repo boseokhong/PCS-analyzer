@@ -10,6 +10,8 @@ from __future__ import annotations
 from math import acos, atan2, cos, inf, pi, sin, sqrt
 from typing import Mapping, Sequence
 
+import numpy as np
+
 from logic.pcs_forward_api import (
     Matrix3,
     PCSAtom,
@@ -107,6 +109,19 @@ class PCSForwardEngine:
 
     def predict(self, request: PCSPredictionRequest) -> PCSPredictionResult:
         return self._predict(request, effective_geometry_by_ref=None)
+
+    @staticmethod
+    def predict_factor_array(tensor: PCSTensor, g_ax, g_rh) -> np.ndarray:
+        """Return PCS in ppm for corresponding arrays of effective geometry factors."""
+        axial = np.asarray(g_ax, dtype=float)
+        rhombic = np.asarray(g_rh, dtype=float)
+        if axial.shape != rhombic.shape:
+            raise ValueError("Axial and rhombic geometry factors must have the same shape")
+        with np.errstate(over="ignore", invalid="ignore"):
+            pcs = np.asarray(PCSForwardEngine._pcs_from_geometry_factors(tensor, axial, rhombic))
+        if not np.isfinite(pcs).all():
+            raise ValueError("pcs_ppm must be finite")
+        return pcs
 
     def predict_with_effective_geometry(
         self,
@@ -231,9 +246,9 @@ class PCSForwardEngine:
     @staticmethod
     def _pcs_from_geometry_factors(
         tensor: PCSTensor,
-        g_ax: float,
-        g_rh: float,
-    ) -> float:
+        g_ax: float | np.ndarray,
+        g_rh: float | np.ndarray,
+    ) -> float | np.ndarray:
         return (
             tensor.dchi_ax * g_ax
             + tensor.effective_dchi_rh * g_rh

@@ -6,6 +6,10 @@ from math import isfinite
 import os
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from logic.xdatcar import XdatcarIndex
 
 
 Atom = tuple[str, float, float, float]
@@ -70,6 +74,18 @@ class StructureFrameIndex:
     frames: tuple[StructureFrame, ...]
     signature: tuple
     issue: str | None
+
+    def read_property_rows(self, number: int) -> list[str]:
+        """Retain the atom columns described by an extended XYZ comment."""
+        frame = self.frames[number - 1]
+        with self.path.open("rb") as stream:
+            if _signature(stream) != self.signature:
+                raise ValueError("Extended XYZ changed. Reopen it before exporting.")
+            stream.seek(frame.offset)
+            rows = stream.read(frame.end - frame.offset).decode("utf-8").splitlines()
+            if len(rows) != frame.atom_count or _signature(stream) != self.signature:
+                raise ValueError("Extended XYZ changed while reading its atom properties.")
+        return rows
 
     def read_frame(self, number: int) -> list[Atom]:
         """Read a one-based source frame as absolute Cartesian coordinates in Å."""
@@ -199,9 +215,12 @@ def _index_orca(stream, frames):
             count = 0
 
 
-def index_structure_frames(file_path, *, format=None) -> StructureFrameIndex:
+def index_structure_frames(file_path, *, format=None) -> StructureFrameIndex | XdatcarIndex:
     """Return complete frames before the first XYZ issue, with its source location."""
     path = Path(file_path).resolve()
+    from logic.xdatcar import is_xdatcar, index_xdatcar
+    if format == "xdatcar" or (format is None and is_xdatcar(path)):
+        return index_xdatcar(path)
     kind = format or path.suffix.lower().lstrip(".")
     if kind not in ("xyz", "out", "log"):
         raise ValueError(f"Unsupported file type: {path.suffix}")
