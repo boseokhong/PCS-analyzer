@@ -41,8 +41,8 @@ also follow the selected inner tab. **Data** remains available when another
 analysis is selected, so importing PCS does not require returning to the
 regression tab. Unavailable commands appear disabled.
 
-Use the Ribbon chevron or double-click a Ribbon tab to collapse or expand
-its command area. In narrow windows, **More commands ▾** provides access
+To hide or show the Ribbon commands, click the expand/collapse button
+or double-click a Ribbon tab. In narrow windows, **More commands ▾** provides access
 to the commands on that Ribbon page.
 
 The active Ribbon tab has a coloured underline; hovering an inactive tab adds

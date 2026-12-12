@@ -12,6 +12,7 @@ For published packages and release assets, use the
 - Detect motions, set per-motion scan ranges, and inspect linked frame overlays, PCS sensitivity, dihedral distributions and aligned trajectory density. The 2D polar plot has an adjustable radius.
 - Compare equal-weight means and ranges in both PCS tables or fit the mean geometrical factors in G_ax regression. Send selected frames to Multi-Conformer for fixed or fitted populations. Reliability adds confidence intervals to the recorded population table.
 - Rotation updates share frame calculations across tables and plots. Switching documents restores each document’s averaging controls and pending Averaging Settings edits.
+- Improved UI consistency and theming.
 
 - Added `angular_radial_rigid` for a connected fragment that moves along one or two metal–anchor rays, and `rigid_fragment` for bounded translations, spin and optional tilt.
 - Added optional Δχ_ax fitting and hinge or slide profiles to `angular_radial_rigid`. Profile reports show residual degrees of freedom and which scan boundaries the approximate interval reaches.
