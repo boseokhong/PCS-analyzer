@@ -16,7 +16,7 @@ from logic.pcs_document import (active_document,active_document_view,mark_docume
     capture_worker_identity,worker_completion_matches,apply_worker_document_updates)
 from ui.multiconformer_workspace import current_geometry
 from ui.scrollable_workspace import VerticalScrolledWorkspace
-from ui.widget_style import ui_font_name,ui_native_colors
+from ui.widget_style import disclosure_image, ui_font_name,ui_native_colors
 from ui.style import get_app_fonts
 
 PREFIX='analysis.advanced.pre.'
@@ -58,7 +58,7 @@ class PREWorkspace:
         self.header=tk.Frame(content,borderwidth=0)
         ui_native_colors(self.header,background='selected')
         self.header.pack(fill=tk.X,pady=(0,3))
-        self.toggle=tk.Button(self.header,text='▾ Input data',command=self.collapse,anchor='w',
+        self.toggle=tk.Button(self.header,text="Input data", image=disclosure_image(self.header, "down", trim_right=2), compound="left", command=self.collapse,anchor='w',
             relief='flat',borderwidth=0,highlightthickness=1,padx=10,pady=6,font=ui_font_name(content,'ui_bold'))
         ui_native_colors(self.toggle,background='selected',foreground='text',activebackground='pressed',
             activeforeground='text',highlightbackground='selected',highlightcolor='accent')
@@ -206,7 +206,7 @@ class PREWorkspace:
             self.remember_layout()
             self.split.forget(self.input_frame)
         self.collapsed=not self.collapsed
-        self.toggle.configure(text=('▸' if self.collapsed else '▾')+' Input data')
+        self.toggle.configure(image=disclosure_image(self.toggle, "right" if self.collapsed else "down", trim_right=2))
         self.fit_viewport()
         self.restore_layout()
 

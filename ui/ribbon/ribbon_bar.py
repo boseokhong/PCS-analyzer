@@ -9,6 +9,7 @@ from tkinter import ttk
 from .ribbon_page import RibbonPage
 from .styles import configure_ribbon_styles
 from .icon_service import tk_scale_factor
+from ui import widget_style
 from ui.tooltips import ToolTip
 
 
@@ -32,8 +33,8 @@ class RibbonTabStrip(ttk.Frame):
         self.tabs = ttk.Frame(self, style="Ribbon.TabStrip.TFrame")
         self.collapse_button = ttk.Button(
             self,
-            text="▴",
-            width=3,
+            image=widget_style.disclosure_image(self, "up", standalone=True),
+            text=" ", compound="center", width=3,
             command=on_toggle_collapsed,
             style="Ribbon.Collapse.TButton",
             takefocus=True,
@@ -233,7 +234,9 @@ class RibbonTabStrip(ttk.Frame):
         )
 
     def set_collapsed(self, collapsed: bool) -> None:
-        self.collapse_button.configure(text="▾" if collapsed else "▴")
+        self.collapse_button.configure(image=widget_style.disclosure_image(self, "down" if collapsed else "up", standalone=True))
+        action = "Expand" if collapsed else "Collapse"
+        self._collapse_tooltip.update_text(f"{action} ribbon. You can also double-click any ribbon tab.")
 
     def tab_button(self, page_id: str) -> ttk.Button:
         return self._buttons[page_id]

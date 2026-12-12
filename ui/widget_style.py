@@ -73,6 +73,8 @@ def refresh_prose_styles(root, style):
     # Third-party/plugin Text widgets and scientific canvases are not recolored.
     pending = list(root.winfo_children())
     palette = root._app_palette
+    for key, image in getattr(root, "_pcs_disclosure_images", {}).items():
+        _draw_disclosure(image, key, palette["text"])
     input_font = tuple(root._app_fonts["ui"])
     input_font_changed = getattr(root, "_pcs_input_font_spec", None) != input_font
     root._pcs_input_font_spec = input_font
@@ -190,8 +192,37 @@ def _paint_chevron(image, paint):
         return
     for i in range(2 * half + 1):
         across = half - abs(i - half)
+        if direction == "up":
+            across = half - across
         x, y = (across, i) if direction == "right" else (i, across)
         image.put(color, to=(left + x, top + y, left + x + stroke, top + y + stroke))
+
+
+def disclosure_image(widget, direction, *, standalone=False, trim_right=0):
+    """Return a shared chevron. Trimming its trailing margin preserves the glyph origin."""
+    root = widget._root()
+    cache = getattr(root, "_pcs_disclosure_images", None)
+    if cache is None:
+        cache = root._pcs_disclosure_images = {}
+    scale = tk_scale_factor(root)
+    half = max(3, round(3 * scale))
+    stroke = max(1, round(1.5 * scale)) + int(standalone)
+    slot = max(12, round(14 * scale))
+    width = slot - round(trim_right * scale)
+    key = direction, half, stroke, slot, width
+    if key not in cache:
+        image = tk.PhotoImage(master=root, width=width, height=slot)
+        cache[key] = image
+        _draw_disclosure(image, key, ui_text_color(root, "text"))
+    return cache[key]
+
+
+def _draw_disclosure(image, key, color):
+    direction, half, stroke, slot, _ = key
+    wide, tall = (half, 2 * half) if direction == "right" else (2 * half, half)
+    image.blank()
+    _paint_chevron(image, (direction, color, half, stroke,
+                           (slot - wide - stroke) // 2, (slot - tall - stroke) // 2))
 
 
 def atom_scope_skin(root, style, palette):

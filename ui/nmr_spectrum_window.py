@@ -6,6 +6,8 @@ ui/nmr_analysis_window.py
 '''
 
 from __future__ import annotations
+from ui.widget_style import disclosure_image
+from ui.tooltips import ToolTip
 import re
 import tkinter as tk
 from tkinter import ttk
@@ -150,11 +152,13 @@ class NMRSpectrumWindow(tk.Toplevel):
         self._drawer_host.pack(side="right", padx=(6, 0))
 
         self._drawer_open = tk.BooleanVar(value=False)
-        self._btn_drawer = ttk.Button(self._drawer_host, text="▼", width=3, command=self._toggle_drawer)
+        self._btn_drawer = ttk.Button(self._drawer_host, image=disclosure_image(self, "down", standalone=True),
+                                      text=" ", compound="center", width=3, command=self._toggle_drawer)
         self._drawer_saved_size: str | None = None
         self._drawer_height_bump = 400  # drawer height
 
         self._btn_drawer.pack(side="right")
+        self._drawer_tip = ToolTip(self._btn_drawer, "Expand layers drawer")
 
         #=============================================
         # ---- drawer panel itself (initially hidden)
@@ -209,7 +213,7 @@ class NMRSpectrumWindow(tk.Toplevel):
 
     def _toggle_drawer(self):
         if not self._drawer_visible:
-            self._btn_drawer.configure(text="▲")
+            self._btn_drawer.configure(image=disclosure_image(self, "up", standalone=True))
 
             # save size ONCE
             if self._drawer_saved_size is None:
@@ -221,6 +225,7 @@ class NMRSpectrumWindow(tk.Toplevel):
 
             self._drawer.pack(fill="both", padx=6, pady=(0, 6))
             self._drawer_visible = True
+            self._drawer_tip.update_text("Collapse layers drawer")
 
             # expand height; keep position (no +x+y)
             try:
@@ -234,7 +239,8 @@ class NMRSpectrumWindow(tk.Toplevel):
             self._redraw_layers_drawer()
 
         else:
-            self._btn_drawer.configure(text="▼")
+            self._btn_drawer.configure(image=disclosure_image(self, "down", standalone=True))
+            self._drawer_tip.update_text("Expand layers drawer")
             self._drawer.pack_forget()
             self._drawer_visible = False
 

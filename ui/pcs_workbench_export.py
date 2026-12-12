@@ -10,7 +10,7 @@ from tkinter import ttk, filedialog, messagebox
 from logic.pcs_volume_export import (
     VOLUME_FORMATS, SURFACE_FORMATS, export_volume, export_surface, prepare_volume,
 )
-from ui.widget_style import ui_label_style, ui_native_colors, ui_font_name
+from ui.widget_style import disclosure_image, ui_label_style, ui_native_colors, ui_font_name
 from ui.dialog_layout import DialogForm, dialog_actions, fit_dialog
 
 
@@ -61,7 +61,7 @@ class VolumeExportDialog(tk.Toplevel):
         self._combo(body, 4, "Export", self.kind, ("Volume", "Isosurface"))
         self._format_combo = self._combo(body, 5, "Format", self.format, VOLUME_FORMATS)
         self._level_entry = self._entry(body, 6, "Surface isovalue (field units; signed)", self.level)
-        self._advanced_toggle = ttk.Button(body, text="▸ Advanced options", command=self._toggle_advanced)
+        self._advanced_toggle = ttk.Button(body, text="Advanced options", image=disclosure_image(body, "right"), compound="left", command=self._toggle_advanced)
         self._advanced_toggle.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(6, 3))
         self._advanced_frame = ttk.Frame(body, padding=0)
         self._advanced_frame.columnconfigure(1, weight=1)
@@ -130,7 +130,8 @@ class VolumeExportDialog(tk.Toplevel):
         self._update_advanced_caption()
 
     def _update_advanced_caption(self):
-        self._advanced_toggle.configure(text=("▾" if self._advanced_open else "▸") + " Advanced options"
+        self._advanced_toggle.configure(image=disclosure_image(self._advanced_toggle, "down" if self._advanced_open else "right"),
+                                        text="Advanced options"
                                         + (" · smoothing on" if self.smooth.get() else ""))
 
     def _options_changed(self, *_):

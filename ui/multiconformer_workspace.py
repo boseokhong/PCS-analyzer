@@ -28,7 +28,7 @@ from logic.structure_frames import index_structure_frames
 from ui.geometry_navigator import choose_geometry
 from logic.fitting import _fit_observations
 from ui.scrollable_workspace import VerticalScrolledWorkspace
-from ui.widget_style import ui_font_name, ui_native_colors
+from ui.widget_style import disclosure_image, ui_font_name, ui_native_colors
 from ui.style import get_app_fonts
 
 
@@ -147,7 +147,7 @@ class MultiConformerWorkspace:
         self.header = header
         ui_native_colors(header, background="selected")
         header.pack(fill=tk.X, pady=(0, 3))
-        self.toggle = tk.Button(header, text="▾ Conformers", command=self.collapse,
+        self.toggle = tk.Button(header, text="Conformers", image=disclosure_image(header, "down", trim_right=2), compound="left", command=self.collapse,
                                anchor="w", relief="flat", borderwidth=0, highlightthickness=1,
                                padx=10, pady=6, font=ui_font_name(header, "ui_bold"))
         ui_native_colors(self.toggle, background="selected", foreground="text", activebackground="pressed",
@@ -249,11 +249,11 @@ class MultiConformerWorkspace:
     def collapse(self):
         if self.collapsed:
             self.split.insert(0, self.table_frame, weight=0)
-            self.toggle.configure(text="▾ Conformers")
+            self.toggle.configure(image=disclosure_image(self.toggle, "down", trim_right=2))
         else:
             self._remember_layout()
             self.split.forget(self.table_frame)
-            self.toggle.configure(text="▸ Conformers")
+            self.toggle.configure(image=disclosure_image(self.toggle, "right", trim_right=2))
         self.collapsed = not self.collapsed
         self._fit_viewport()
         self._restore_layout()

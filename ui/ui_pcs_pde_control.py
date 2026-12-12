@@ -5,7 +5,7 @@ Control panel GUI for the PCS-PDE viewer (FFT).
 
 from __future__ import annotations
 
-from ui.widget_style import ui_text_color, ui_label_style, ui_native_colors
+from ui.widget_style import disclosure_image, ui_text_color, ui_label_style, ui_native_colors
 import json
 from pathlib import Path
 import tkinter as tk
@@ -307,7 +307,7 @@ class ControlPanel(ttk.Frame):
     def _toggle_padding_check(self):
         opened = not self._padding_check_open.get()
         self._padding_check_open.set(opened)
-        self._padding_check_toggle.configure(text=("▾" if opened else "▸") + " Padding convergence check")
+        self._padding_check_toggle.configure(image=disclosure_image(self, "down" if opened else "right"))
         if opened:
             self._padding_check_frame.grid()
         else:
@@ -824,7 +824,7 @@ class ControlPanel(ttk.Frame):
         r += 1
         self._padding_check_open = tk.BooleanVar(value=False)
         self._padding_check_toggle = ttk.Button(
-            calc, text="▸ Padding convergence check", command=self._toggle_padding_check)
+            calc, text="Padding convergence check", image=disclosure_image(calc, "right"), compound="left", command=self._toggle_padding_check)
         self._padding_check_toggle.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(12, 2))
         r += 1
         check = ttk.Frame(calc)
@@ -921,7 +921,7 @@ class ControlPanel(ttk.Frame):
 
         self._atom_details_open = tk.BooleanVar(value=False)
         self._atom_details_button = ttk.Button(
-            view, text="▸ Atom elements…", command=self._toggle_atom_details,
+            view, text="Atom elements…", image=disclosure_image(view, "right"), compound="left", command=self._toggle_atom_details,
         )
         self._atom_details_button.grid(row=r, column=0, columnspan=2, sticky="ew", pady=(0, 3))
         r += 1
@@ -1069,10 +1069,10 @@ class ControlPanel(ttk.Frame):
         self._atom_details_open.set(opened)
         if opened:
             self._atom_elements_frame.grid()
-            self._atom_details_button.configure(text="▾ Atom elements…")
+            self._atom_details_button.configure(image=disclosure_image(self._atom_details_button, "down"))
         else:
             self._atom_elements_frame.grid_remove()
-            self._atom_details_button.configure(text="▸ Atom elements…")
+            self._atom_details_button.configure(image=disclosure_image(self._atom_details_button, "right"))
 
     def _rebuild_atom_element_checks(self, elements: list[str], selected=None):
         frame = getattr(self, "_atom_elements_frame", None)

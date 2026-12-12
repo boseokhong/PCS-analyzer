@@ -20,7 +20,7 @@ from logic.pcs_tensor_state import ApplicationPCSTensor, PCS_TENSOR_STATE_KEY, c
 from logic.pcs_model_state import update_canonical_tensor
 from ui.multiconformer_workspace import current_geometry, collect_observations
 from ui.scrollable_workspace import VerticalScrolledWorkspace
-from ui.widget_style import ui_font_name, ui_native_colors
+from ui.widget_style import disclosure_image, ui_font_name, ui_native_colors
 from ui.style import get_app_fonts
 
 PREFIX = "analysis.advanced.rdc."
@@ -82,7 +82,7 @@ class JointPCSRDCWorkspace:
         self.header = header
         ui_native_colors(header, background="selected")
         header.pack(fill=tk.X, pady=(0, 3))
-        self.toggle = tk.Button(header, text="▾ Input data", command=self.collapse, anchor="w",
+        self.toggle = tk.Button(header, text="Input data", image=disclosure_image(header, "down", trim_right=2), compound="left", command=self.collapse, anchor="w",
                                relief="flat", borderwidth=0, highlightthickness=1, padx=10, pady=6,
                                font=ui_font_name(header, "ui_bold"))
         ui_native_colors(self.toggle, background="selected", foreground="text", activebackground="pressed",
@@ -191,7 +191,7 @@ class JointPCSRDCWorkspace:
             self.remember_layout()
             self.split.forget(self.input_frame)
         self.collapsed = not self.collapsed
-        self.toggle.configure(text=("▸" if self.collapsed else "▾") + " Input data")
+        self.toggle.configure(image=disclosure_image(self.toggle, "right" if self.collapsed else "down", trim_right=2))
         self.fit_viewport()
         self.restore_layout()
 

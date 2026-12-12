@@ -11,6 +11,7 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
+from ui.widget_style import disclosure_image
 from ui.icons import IconManager, TOOLBAR_ICON_SIZE
 from ui.ribbon.icon_service import nearest_packaged_icon_size, tk_scale_factor
 from ui.style import get_app_fonts, table_row_height
@@ -199,7 +200,7 @@ class _Accordion(ttk.Frame):
         body = ttk.Frame(self, padding=_SECTION_PADDING)
         button = AccordionHeader(
             self,
-            text=f"▸  {title}",
+            text=title, compound="left", image=disclosure_image(self, "right"),
             style="NMR.Section.TButton",
             command=lambda: self._toggle(button, body, title),
         )
@@ -212,14 +213,14 @@ class _Accordion(ttk.Frame):
     def _toggle(self, button: ttk.Button, body: ttk.Frame, title: str) -> None:
         if self._open is body:
             body.pack_forget()
-            button.configure(text=f"▸  {title}")
+            button.set_expanded(False)
             self._open = None
             return
         for other_button, other_body, other_title in self._sections:
             other_body.pack_forget()
-            other_button.configure(text=f"▸  {other_title}")
+            other_button.set_expanded(False)
         body.pack(fill="x", after=button)
-        button.configure(text=f"▾  {title}")
+        button.set_expanded(True)
         self._open = body
 
 
@@ -1270,7 +1271,7 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
         manual = ttk.Frame(phase)
         manual.pack(fill="x", pady=(_ROW_GAP, 0))
         self._phase_advanced = ttk.Frame(manual)
-        self._phase_advanced_button = ttk.Button(manual, text="▸  Manual adjustment",
+        self._phase_advanced_button = ttk.Button(manual, text="Manual adjustment", compound="left", image=disclosure_image(manual, "right"),
             command=lambda: self._toggle_subsection(self._phase_advanced, self._phase_advanced_button, "Manual adjustment"))
         self._phase_advanced_button.pack(fill="x")
         self._add_phase_row(self._phase_advanced, 0, "P0 / °", self._p0_text, "p0")
@@ -1317,7 +1318,7 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
         self._baseline_advanced = ttk.Frame(baseline_manual, padding=(_CONTROL_GAP, _ROW_GAP, 0, 0))
         self._baseline_advanced_button = ttk.Button(
             baseline_manual,
-            text="▸  Manual adjustment",
+            text="Manual adjustment", compound="left", image=disclosure_image(baseline_manual, "right"),
             command=lambda: self._toggle_subsection(
                 self._baseline_advanced,
                 self._baseline_advanced_button,
@@ -1608,7 +1609,7 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
         self._peak_pick_advanced = ttk.Frame(peak_picking, padding=(_CONTROL_GAP, _ROW_GAP, 0, 0))
         self._peak_pick_advanced_button = ttk.Button(
             peak_picking,
-            text="▸  Advanced",
+            text="Advanced", compound="left", image=disclosure_image(peak_picking, "right"),
             command=lambda: self._toggle_subsection(
                 self._peak_pick_advanced,
                 self._peak_pick_advanced_button,
@@ -2152,8 +2153,10 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
             self._on_shift_view_changed,
         )
         self._shift_display_expanded = False
-        self._shift_display_button = ttk.Button(shift_viewbar, text="Display ▾", command=self._toggle_shift_display_options,
-                                                style="NMR.Secondary.TButton")
+        self._shift_display_button = ttk.Button(
+            shift_viewbar, text="Display", compound="left", image=disclosure_image(shift_viewbar, "right"),
+            command=self._toggle_shift_display_options, style="NMR.Secondary.TButton",
+        )
         self._shift_display_button.grid(row=0, column=2, sticky="e", padx=6)
         self._shift_display_options = ttk.Frame(shift_viewbar)
         self._shift_display_options.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
@@ -2658,7 +2661,7 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
         valid = all(dataset is not None for dataset in pair) and self._shift_analysis_status.get() != "Pair error"
         expanded = self._shift_display_expanded
         self._shift_display_button.configure(state="disabled" if mode == "Table" else "normal",
-                                             text="Display ▴" if expanded else "Display ▾")
+                                             image=disclosure_image(self._shift_display_button, "down" if expanded else "right"))
         signature = (mode, valid, expanded)
         if signature == getattr(self, "_shift_inspector_layout_signature", None):
             return
@@ -3031,7 +3034,9 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
     def _sync_pcs_detail_layout(self) -> None:
         assignment = self._pcs_selected_assignment_name()
         self._pcs_detail_hint.configure(
-            text=f"{'▾' if self._pcs_detail_expanded else '▸'} Selected assignment: {assignment}" if assignment else "Selected assignment — select a row",
+            compound="left",
+            image=disclosure_image(self._pcs_detail_hint, "down" if self._pcs_detail_expanded else "right") if assignment else "",
+            text=f"Selected assignment: {assignment}" if assignment else "Selected assignment — select a row",
             state="normal" if assignment else "disabled")
         if assignment and self._pcs_detail_expanded:
             if not self._pcs_detail_form.winfo_manager():
@@ -5239,10 +5244,10 @@ class NMRWorkbenchWindow(ExperimentActions, tk.Toplevel):
     ) -> None:
         if frame.winfo_manager():
             frame.pack_forget()
-            button.configure(text=f"▸  {title}")
+            button.configure(image=disclosure_image(button, "right"))
         else:
             frame.pack(fill="x", pady=(4, 0))
-            button.configure(text=f"▾  {title}")
+            button.configure(image=disclosure_image(button, "down"))
 
     def _on_baseline_method(self, _event=None) -> None:
         self._bernstein_parameters.grid_forget()

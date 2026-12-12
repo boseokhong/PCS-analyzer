@@ -11,7 +11,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 
 from ui.style import get_app_fonts, table_row_height
 from ui.theme_palette import workspace_palette, theme_id, nmr_analysis_accent
-from ui.widget_style import button_skin, presentation_palette, compact_button_skin
+from ui.widget_style import disclosure_image, button_skin, presentation_palette, compact_button_skin
 from ui.icons import TOOLBAR_ICON_SIZE
 from ui.ribbon.icon_service import nearest_packaged_icon_size, tk_scale_factor
 
@@ -107,18 +107,11 @@ class WorkbenchPanedWindow(ttk.PanedWindow):
 
 
 class AccordionHeader(ttk.Button):
-    """Style the existing arrow/text projection without owning section state."""
+    """Project the section state into the header style and icon."""
 
-    def configure(self, cnf=None, **kwargs):
-        options = dict(cnf or {}) if isinstance(cnf, dict) else {}
-        options.update(kwargs)
-        if "text" in options:
-            options["style"] = ("NMR.OpenSection.TButton"
-                                if str(options["text"]).startswith("▾")
-                                else "NMR.Section.TButton")
-        return super().configure(cnf, **options)
-
-    config = configure
+    def set_expanded(self, expanded):
+        self.configure(style="NMR.OpenSection.TButton" if expanded else "NMR.Section.TButton",
+                       image=disclosure_image(self, "down" if expanded else "right"))
 
 
 class WorkbenchPresentation:

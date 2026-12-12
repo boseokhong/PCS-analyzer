@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from ui.widget_style import disclosure_image
 from logic.control_panel_layout import (
     default_control_panel_preferences,
     normalize_control_panel_preferences,
@@ -94,8 +95,8 @@ class _Section:
         self._update_header()
 
     def _update_header(self):
-        indicator = "▾" if self.expanded else "▸"
-        self.toggle.configure(text=indicator)
+        indicator = disclosure_image(self.toggle, "down" if self.expanded else "right")
+        self.toggle.configure(image=indicator)
         self.title.configure(text=self._label)
 
     def set_expanded(self, expanded: bool, *, persist: bool = True) -> None:

@@ -129,7 +129,7 @@ class InspectorSection:
 
     def _update_title(self):
         text = self.title + (" · " + self._summary if self._summary else "")
-        self.toggle.setText(("▾ " if self._expanded else "▸ ") + text)
+        self.toggle.setText(text)
         self.toggle.setToolTip(text + "\nExpand or collapse. Values are retained.")
 
     def add_reset(self, widgets, callback):
@@ -213,6 +213,11 @@ def chrome_stylesheet(colors, glyphs=None, ui_font=None):
         font_rule = f'font-family: "{family}"; font-size: {int(ui_font[1])}pt;'
     def image(name):
         return f'image: url("{glyphs[name]}");' if name in glyphs else ""
+    disclosure_icon = ""
+    if glyphs:
+        disclosure_icon = (f'icon: url("{glyphs["right"]}") normal off, url("{glyphs["down"]}") normal on, '
+                           f'url("{glyphs["right_disabled"]}") disabled off, url("{glyphs["down_disabled"]}") disabled on; '
+                           'icon-size: 16px 16px;')
     close_icon = f'titlebar-close-icon: url("{glyphs["close"]}");' if "close" in glyphs else ""
     return f"""
 QWidget {{ background: {p['surface']}; color: {p['text']}; {font_rule} }}
@@ -224,7 +229,7 @@ QToolButton, QPushButton {{ background: {p['surface']}; color: {p['text']}; bord
 QToolButton:hover, QPushButton:hover {{ background: {p['hover']}; }}
 QToolButton:pressed, QPushButton:pressed {{ background: {p['pressed']}; }}
 QToolButton:checked {{ background: {p['hover']}; border-color: {p['focus']}; }}
-QPushButton#viewerDisclosure {{ background: transparent; border: 1px solid transparent; border-radius: 0; padding: 3px 2px; font-weight: 600; text-align: left; }}
+QPushButton#viewerDisclosure {{ {disclosure_icon} background: transparent; border: 1px solid transparent; border-radius: 0; padding: 3px 2px; font-weight: 600; text-align: left; }}
 QPushButton#viewerDisclosure:checked {{ background: transparent; border-color: transparent; }}
 QPushButton#viewerDisclosure:hover {{ background: {p['hover']}; }}
 QPushButton#viewerDisclosure:focus {{ border-color: {p['focus']}; }}

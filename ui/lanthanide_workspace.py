@@ -17,7 +17,7 @@ from logic.pcs_document import (active_document,active_document_view,mark_docume
     capture_worker_identity,worker_completion_matches,apply_worker_document_updates)
 from ui.multiconformer_workspace import current_geometry,collect_observations
 from ui.scrollable_workspace import VerticalScrolledWorkspace
-from ui.widget_style import ui_native_colors,ui_font_name
+from ui.widget_style import disclosure_image, ui_native_colors,ui_font_name
 from ui.style import get_app_fonts
 
 PREFIX='analysis.advanced.multilanthanide.'
@@ -61,7 +61,7 @@ class LanthanideWorkspace:
         ui_native_colors(self.scroll.canvas,background='surface')
         content=self.scroll.content
         self.header=tk.Frame(content,borderwidth=0);ui_native_colors(self.header,background='selected');self.header.pack(fill='x')
-        self.toggle=tk.Button(self.header,text='▾ Input data',command=self.collapse,relief='flat',borderwidth=0,
+        self.toggle=tk.Button(self.header,text="Input data", image=disclosure_image(self.header, "down", trim_right=2), compound="left", command=self.collapse,relief='flat',borderwidth=0,
                               padx=10,pady=6,font=ui_font_name(content,'ui_bold'))
         ui_native_colors(self.toggle,background='selected',foreground='text',activebackground='pressed',activeforeground='text')
         self.toggle.pack(side='left')
@@ -258,7 +258,7 @@ class LanthanideWorkspace:
     def collapse(self):
         if self.collapsed:self.split.insert(0,self.input_frame,weight=0)
         else:self.remember_layout();self.split.forget(self.input_frame)
-        self.collapsed=not self.collapsed;self.toggle.configure(text=('▸' if self.collapsed else '▾')+' Input data')
+        self.collapsed=not self.collapsed;self.toggle.configure(image=disclosure_image(self.toggle, "right" if self.collapsed else "down", trim_right=2))
         self.fit_viewport();self.restore_layout()
 
     def mutate(self,key,value):

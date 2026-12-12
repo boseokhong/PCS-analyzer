@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from ui.scrollable_workspace import VerticalScrolledWorkspace
-from ui.widget_style import ui_native_colors, ui_font_name, ui_text_color
+from ui.widget_style import disclosure_image, ui_native_colors, ui_font_name, ui_text_color
 
 
 def build_fitting_workspace(parent, state):
@@ -87,17 +87,17 @@ def build_fitting_workspace(parent, state):
             fill_workspace()
             split.insert(0, settings, weight=0)
             split.sashpos(0, geometry["saved_height"])
-            button.configure(text="▾ Fit settings")
+            button.configure(image=disclosure_image(button, "down", trim_right=2))
             schedule()
         else:
             geometry["saved_height"] = split.sashpos(0)
             geometry["collapsed"] = True
             fill_workspace()
             split.forget(settings)
-            button.configure(text="▸ Fit settings")
+            button.configure(image=disclosure_image(button, "right", trim_right=2))
         schedule_workspace()
 
-    button = tk.Button(header, text="▾ Fit settings", command=toggle,
+    button = tk.Button(header, text="Fit settings", image=disclosure_image(header, "down", trim_right=2), compound="left", command=toggle,
                        anchor="w", padx=10, pady=7, relief="flat", borderwidth=0,
                        highlightthickness=1, font=ui_font_name(header, "ui_bold"))
     ui_native_colors(button, background="selected", foreground="text",
