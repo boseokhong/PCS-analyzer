@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from logic.molecule_viewer_protocol import scene_has_ref
 from logic.molecule_viewer_protocol import event_for, matches_scene, read_scene
 
 
@@ -40,7 +41,7 @@ class ViewerSession:
             return None
         refs = command.get("ref_ids")
         if (not isinstance(refs, list) or len(refs) > 1
-                or any(type(r) is not int or r not in self.scene["ref_ids"] for r in refs)):
+                or any(type(r) is not int or not scene_has_ref(self.scene, r) for r in refs)):
             raise ValueError("Invalid display selection")
         self.selected_refs = tuple(refs)
         self.host_selection_revision = revision
@@ -49,7 +50,7 @@ class ViewerSession:
                          ref_ids=list(self.selected_refs))
 
     def pick(self, ref):
-        if type(ref) is not int or ref not in self.scene["ref_ids"]:
+        if type(ref) is not int or not scene_has_ref(self.scene, ref):
             return None
         self.selected_refs = (ref,)
         self.pick_sequence += 1

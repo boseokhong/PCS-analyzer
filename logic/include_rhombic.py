@@ -88,7 +88,7 @@ def pcs_ax_rh(Gax, Grh, dchi_ax, dchi_rh):
         ),
     )
 
-def build_rh_table_rows(state, filter_atoms_fn):
+def build_rh_table_rows(state, filter_atoms_fn, *, frames=None, ranges=None, summary=None):
     """
     Rhombicity 탭 전용 테이블에 넣을 rows 생성.
     반환: list[tuple]  (Treeview values로 바로 넣을 수 있게)
@@ -129,17 +129,43 @@ def build_rh_table_rows(state, filter_atoms_fn):
 
     metal = np.zeros(3, dtype=float)
 
-    r_arr, theta_arr, phi_arr, Gax_arr, Grh_arr = effective_geometry_factors(
-        ids,
-        rotated_coords,
-        metal,
-        pseudo_members=state.get("symavg_members_by_pseudo_id", {}) or {},
-        raw_coords_by_id=state.get("last_rotated_raw_by_id", {}) or {},        torsion_groups=(state.get("torsion_avg_groups", []) or [])
-        if bool(getattr(state.get("torsion_avg_enabled_var"), "get", lambda: False)()) else [],
-    )
+    if frames is None:
+        summary = state.get("ensemble_summary", lambda: None)()
+        frames = [summary.reference] if summary else state.get("ensemble_table_frames", lambda: [])()
+    multiple = summary is not None or len(frames) > 1
+    mean_mode = multiple and ranges is not None
+    if frames:
+        reference = frames[0]
+        indices = {r: i for i, r in enumerate(reference["ref_ids"])}
+        pairs = [(r, atom) for r, atom in zip(ids, polar_data) if r in indices]
+        ids = [r for r, _ in pairs]
+        polar_data = [atom for _, atom in pairs]
+        ix = [indices[r] for r in ids]
+        r_arr, theta_arr, phi_arr = (reference[k][ix] for k in ("radius", "theta", "phi"))
+        if summary:
+            Gax_arr, Grh_arr = summary.gax[ix], summary.grh[ix]
+        else:
+            Gax_arr, Grh_arr = (np.array([np.mean([f[k][r] for f in frames]) for r in ids])
+                                for k in ("gax", "grh"))
+    elif "geometry_factors" in state.get("_rotation_data", {}):
+        r_arr, theta_arr, phi_arr, Gax_arr, Grh_arr = state["_rotation_data"]["geometry_factors"]
+    else:
+        r_arr, theta_arr, phi_arr, Gax_arr, Grh_arr = effective_geometry_factors(
+            ids,
+            rotated_coords,
+            metal,
+            pseudo_members=state.get("symavg_members_by_pseudo_id", {}) or {},
+            raw_coords_by_id=state.get("last_rotated_raw_by_id", {}) or {},        torsion_groups=(state.get("torsion_avg_groups", []) or [])
+            if bool(getattr(state.get("torsion_avg_enabled_var"), "get", lambda: False)()) else [],
+        )
     d_ax_arr = pcs_ax_only(Gax_arr, tensor)
     d_axrh_arr = pcs_ax_rh(Gax_arr, Grh_arr, tensor, dchi_rh)
 
+    if mean_mode and not summary:
+        # PCS is linear in effective geometry factors at a fixed tensor.
+        ax_scale = pcs_ax_only(1., tensor)
+        rh_scale = pcs_ax_rh(0., 1., tensor, dchi_rh)
+        numbers = np.array([frame["number"] for frame in frames])
     rows = []
     for i, (atom, _, _) in enumerate(polar_data):
         ref_id = ids[i] if i < len(ids) else (i + 1)
@@ -169,18 +195,34 @@ def build_rh_table_rows(state, filter_atoms_fn):
             resid_ax = f"{(dexp - d_ax): .2f}"
             resid_rh = f"{(dexp - d_axrh): .2f}"
 
+        spreads = []
+        if mean_mode and summary:
+            for column in ("Range(ax)", "Range(ax+rh)"):
+                bounds = summary.rh_ranges[ref_id, column]
+                ranges[ref_id, column] = bounds
+                spreads.append(f"{bounds[1][0] - bounds[0][0]:.3f}")
+        elif mean_mode:
+            axial = ax_scale * np.array([f["gax"][ref_id] for f in frames])
+            full = axial + rh_scale * np.array([f["grh"][ref_id] for f in frames])
+            for column, predictions in (("Range(ax)", axial), ("Range(ax+rh)", full)):
+                low, high = float(predictions.min()), float(predictions.max())
+                spreads.append(f"{high - low:.3f}")
+                ranges[ref_id, column] = tuple(
+                    (value, numbers[np.abs(predictions - value) <= 1e-12])
+                    for value in (low, high))
         rows.append((
             ref_id,
             atom_disp,
-            f"{r_val:.2f}",
-            f"{theta_deg:.2f}",
-            f"{phi_deg:.2f}",
+            "" if multiple else f"{r_val:.2f}",
+            "" if multiple else f"{theta_deg:.2f}",
+            "" if multiple else f"{phi_deg:.2f}",
             f"{gax:.4e}",
             f"{grh:.4e}",
-            f"{d_ax: .2f}",
-            f"{d_axrh: .2f}",
+            f"{d_ax:.3f}" if mean_mode else f"{d_ax: .2f}",
+            f"{d_axrh:.3f}" if mean_mode else f"{d_axrh: .2f}",
             dexp_str,
             resid_ax,
             resid_rh,
+            *spreads,
         ))
     return rows

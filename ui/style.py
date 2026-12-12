@@ -5,7 +5,7 @@ from tkinter import ttk
 from tkinter import font as tkfont
 from ui.theme_palette import base_palette, normalize_theme, theme_mode
 
-from ui.widget_style import (presentation_palette, button_skin, selection_skin,
+from ui.widget_style import (presentation_palette, atom_scope_skin, motion_tree_skin, button_skin, selection_skin,
                              notebook_skin, scrollbar_skin, scale_skin, sash_skin, compact_button_skin, refresh_prose_styles, ui_font_name)
 
 
@@ -479,6 +479,8 @@ def apply_style(root, variant="light", accent=None, settings=None):
                         bordercolor=palette["edge"], lightcolor=palette["accent"],
                         darkcolor=palette["accent"], borderwidth=1)
     button_skin(root, style, "TMenubutton", palette)
+    atom_scope_skin(root, style, palette)
+    motion_tree_skin(root, style, palette)
     for kind in ("TEntry", "TCombobox", "TSpinbox"):
         style.configure(kind, bordercolor=palette["edge"], lightcolor=input_bg,
                         darkcolor=input_bg, fieldbackground=input_bg, foreground=fg)

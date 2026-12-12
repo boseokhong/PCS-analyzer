@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
+from urllib.parse import quote, unquote
 import json
 from math import isfinite
 
@@ -173,6 +174,98 @@ class ParsedPCSProject:
 
     path: Path
     sections: dict[str, list[tuple[int, str]]]
+    imported_ensemble: dict | None = None
+    motion_scan: list | None = None
+
+
+def _read_motion_scan(sections, refs):
+    if "motion_scan" not in sections:
+        return None
+    fields = parse_key_values(sections["motion_scan"])
+    try:
+        if fields.get("format") != "ordered_rotations_v1":
+            raise ValueError("unknown scan format")
+        steps = json.loads(fields["steps"])
+        if not isinstance(steps, list) or not steps:
+            raise ValueError("expected an ordered list of motions")
+        identities = set()
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step["kind"], str) or not step["kind"]:
+                raise ValueError("invalid motion kind")
+            if type(step["fragment_id"]) is not int:
+                raise ValueError("invalid fragment ID")
+            for key in ("origin_refs", "endpoint_refs", "moving_refs"):
+                ids = step[key]
+                if (not isinstance(ids, list) or not ids or
+                        any(type(r) is not int or r not in refs for r in ids) or len(set(ids)) != len(ids)):
+                    raise ValueError(f"invalid {key}")
+            identity = (step["kind"], *(tuple(step[k]) for k in ("origin_refs", "endpoint_refs", "moving_refs")))
+            if identity in identities:
+                raise ValueError("duplicate motion")
+            identities.add(identity)
+            lo, hi, increment = step["range"]
+            if (not all(type(v) in (float, int) and isfinite(v) for v in (lo, hi, increment))
+                    or not -180 <= lo <= hi <= 180 or increment <= 0 or (hi-lo)/increment > 100000):
+                raise ValueError("invalid angle range or step")
+        return steps
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        raise PCSPError(f"Invalid motion scan: {exc}") from exc
+
+
+def _read_imported_ensemble(sections, atom_count):
+    import base64
+    import numpy as np
+
+    if "imported_ensemble" not in sections:
+        return None
+    entries = sections["imported_ensemble"]
+    fields = parse_key_values(entries)
+    try:
+        if len(entries) != len(fields) or fields.pop("format") != "cartesian_f64le_v1":
+            raise ValueError("Invalid format or duplicate field")
+        meta = json.loads(fields.pop("selection"))
+        frames = {}
+        for key, encoded in fields.items():
+            number = int(key.removeprefix("frame_"))
+            if key != f"frame_{number}" or number < 1:
+                raise ValueError("Invalid source frame number")
+            raw = base64.b64decode(encoded, validate=True)
+            if len(raw) != 24 * atom_count or not np.isfinite(np.frombuffer(raw, dtype="<f8")).all():
+                raise ValueError(f"Invalid coordinates in frame {number}")
+            frames[number] = raw
+        active, selected = meta["active"], meta["selected"]
+        if (not frames or not isinstance(selected, list) or type(active) is not int
+                or (active != 0 and active not in frames)
+                or any(type(n) is not int or n not in frames for n in selected)
+                or len(set(selected)) != len(selected)
+                or (selected and active not in selected)):
+            raise ValueError("Invalid active or selected frames")
+        if any(type(meta[key]) is not bool for key in ("table_mean", "fit_mean")):
+            raise ValueError("Invalid averaging settings")
+        if not isinstance(meta["refs"], list) or any(type(r) is not int for r in meta["refs"]):
+            raise ValueError("Invalid selected Refs")
+        records = sections.get("imported_xyz_metadata", [])
+        xyz_metadata = {}
+        for key, encoded in parse_key_values(records).items():
+            n = int(key.removeprefix("frame_"))
+            if key != f"frame_{n}" or n not in frames:
+                raise ValueError("Invalid XYZ metadata frame number")
+            record = json.loads(encoded)
+            if not isinstance(record, dict) or not isinstance(record.get("comment"), str):
+                raise ValueError("Invalid XYZ comment")
+            if "\n" in record["comment"] or "\r" in record["comment"]:
+                raise ValueError("Expected a single XYZ comment line")
+            if "atom_rows" in record:
+                rows = record["atom_rows"]
+                if (not isinstance(rows, list) or len(rows) != atom_count
+                        or any(not isinstance(row, str) or "\n" in row or "\r" in row for row in rows)):
+                    raise ValueError("Invalid extended XYZ atom rows")
+            xyz_metadata[n] = record
+        if len(xyz_metadata) != len(records):
+            raise ValueError("Duplicate XYZ metadata frame")
+        return dict(meta, frames=frames, xyz_metadata=xyz_metadata)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PCSPError(f"Invalid imported ensemble: {exc}") from exc
 
 
 def _project_metadata(project: ParsedPCSProject) -> tuple[str | None, str | None]:
@@ -583,6 +676,9 @@ def _table_atoms_from_state(state: dict) -> list[TableAtomRow]:
             if len(vals) < 8:
                 continue
             ref_id = int(vals[0])
+            source_cells = state.get("_ensemble_source_cells", {}).get(item)
+            if source_cells is not None:
+                vals[2:7] = source_cells
             label = str(vals[1])
             x = float(vals[2])
             y = float(vals[3])
@@ -697,7 +793,7 @@ def _write_delta_table(lines: list[str], title: str, values: dict[int, float]) -
     lines.append(f"[{title}]")
     lines.append("# ref ppm")
     for ref_id in sorted(values):
-        lines.append(f"{int(ref_id):<5d} {float(values[ref_id]): .8f}")
+        lines.append(f"{int(ref_id):<5d} {float(values[ref_id])!r}")
     lines.append("")
 
 
@@ -740,6 +836,18 @@ def build_pcsp_text(state: dict, *, source_path: str | None = None) -> str:
 
     lines.append("[structure]")
     _write_kv(lines, "atom_id_base", 1)
+    if state.get("atom_display_mode") in ("Selected atoms", "Around metal center"):
+        _write_kv(lines, "atom_display_mode", state["atom_display_mode"])
+        _write_kv(lines, "atom_display_radius", state.get("atom_display_radius", 8.0))
+        if state["atom_display_mode"] == "Selected atoms":
+            _write_kv(lines, "atom_display_refs", json.dumps(state.get("atom_display_refs", ())))
+    if state.get("structure_cell") is not None:
+        _write_kv(lines, "cell_angstrom", json.dumps(state["structure_cell"]))
+    if state.get("structure_frame_number"):
+        _write_kv(lines, "source_frame", state["structure_frame_number"])
+        # Escape the project format's inline comment marker in source filenames.
+        source = str(state.get("current_structure_path") or "")
+        _write_kv(lines, "geometry_source", quote(source, safe="/:\\ "))
     _write_kv(lines, "metal_ref_id", state.get("metal_ref_id", "none"))
     metal_el = ""
     try:
@@ -853,6 +961,7 @@ def build_pcsp_text(state: dict, *, source_path: str | None = None) -> str:
     _write_kv(lines, "pcs_min", _get_entry_float(state, "pcs_min_entry", cfg.get("default_pcs_min", -10.0)))
     _write_kv(lines, "pcs_max", _get_entry_float(state, "pcs_max_entry", cfg.get("default_pcs_max", 10.0)))
     _write_kv(lines, "pcs_interval", _get_entry_float(state, "pcs_interval_entry", cfg.get("default_pcs_interval", 0.5)))
+    _write_kv(lines, "plot_radius", _get_entry_float(state, "plot_radius_entry", 10.0))
     _write_kv(lines, "plot_90", bool(_get_var_value(state, "plot_90_var", False)))
     lines.append("")
 
@@ -879,6 +988,30 @@ def build_pcsp_text(state: dict, *, source_path: str | None = None) -> str:
         ).replace("#", "\\u0023"),
     )
     lines.append("")
+
+    if state.get("motion_scan"):
+        lines.append("[motion_scan]")
+        _write_kv(lines, "format", "ordered_rotations_v1")
+        _write_kv(lines, "steps", json.dumps(state["motion_scan"], allow_nan=False))
+        lines.append("")
+
+    snapshot = state.get("capture_imported_ensemble")
+    ensemble = snapshot() if callable(snapshot) else state.get("imported_ensemble")
+    if ensemble:
+        import base64
+        lines.append("[imported_ensemble]")
+        _write_kv(lines, "format", "cartesian_f64le_v1")
+        _write_kv(lines, "selection", json.dumps({k: v for k, v in ensemble.items() if k not in ("frames", "xyz_metadata")}))
+        for number, raw in ensemble["frames"].items():
+            _write_kv(lines, f"frame_{number}", base64.b64encode(raw).decode("ascii"))
+        lines.append("")
+
+        if ensemble.get("xyz_metadata"):
+            lines.append("[imported_xyz_metadata]")
+            for number, record in ensemble["xyz_metadata"].items():
+                encoded = json.dumps(record, separators=(",", ":")).replace("#", "\\u0023")
+                _write_kv(lines, f"frame_{number}", encoded)
+            lines.append("")
 
     from logic.conformer_workflow import project_payload
     lines.append("[multi_conformer]")
@@ -1275,12 +1408,22 @@ def parse_project_file(path: str | Path) -> ParsedPCSProject:
         ml_payload(json.loads(ml["payload_json"]) if ml.get("payload_json") else None)
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         raise PCSPError(f"Invalid Multi-Lanthanide section: {exc}") from exc
-    return ParsedPCSProject(path=path, sections=sections)
+    scan = _read_motion_scan(sections, {row.ref_id for row in working_rows})
+    ensemble = _read_imported_ensemble(sections, len(working_rows))
+    if scan and ensemble:
+        raise PCSPError("Conflicting imported Ensemble and generated motion scan.")
+    return ParsedPCSProject(path, sections, ensemble, scan)
 
 
 def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
     path = project.path
     sections = project.sections
+    state.pop("motion_scan", None)
+    if project.motion_scan:
+        state["motion_scan"] = project.motion_scan
+    state.pop("imported_ensemble", None)
+    if project.imported_ensemble is not None:
+        state["imported_ensemble"] = project.imported_ensemble
 
     root_kv = parse_key_values(sections.get("__root__", []))
     schema = root_kv.get("schema_version", "")
@@ -1289,6 +1432,33 @@ def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
         print(f"[PCSP] Loading schema_version={schema}; expected {SCHEMA_VERSION}.")
 
     structure = parse_key_values(sections.get("structure", []))
+    for key in ("atom_display_mode", "atom_display_radius", "atom_display_refs", "structure_cell"):
+        state.pop(key, None)
+    if "atom_display_mode" in structure:
+        mode = structure["atom_display_mode"]
+        radius = _parse_float(structure.get("atom_display_radius", "8"))
+        if mode not in ("Full frame", "Selected atoms", "Around metal center") or not isfinite(radius) or radius <= 0:
+            raise PCSPError("Invalid atom display scope in [structure].")
+        state["atom_display_mode"] = mode
+        state["atom_display_radius"] = radius
+        if mode == "Selected atoms":
+            refs = json.loads(structure.get("atom_display_refs", "[]"))
+            if not isinstance(refs, list) or not all(type(ref) is int for ref in refs):
+                raise PCSPError("Invalid atom display Ref IDs in [structure].")
+            state["atom_display_refs"] = tuple(refs)
+    if "cell_angstrom" in structure:
+        import numpy as cell_np
+        cell = cell_np.asarray(json.loads(structure["cell_angstrom"]), dtype=float)
+        if cell.shape != (3, 3) or not cell_np.isfinite(cell).all() or abs(cell_np.linalg.det(cell)) < 1e-12:
+            raise PCSPError("Invalid cell_angstrom in [structure].")
+        state["structure_cell"] = cell.tolist()
+    state.pop("structure_frame_number", None)
+    if "source_frame" in structure:
+        frame = _parse_int(structure["source_frame"], default=0)
+        if frame < 1:
+            raise PCSPError("Invalid source_frame in [structure].")
+        state["structure_frame_number"] = frame
+        state["current_structure_path"] = unquote(structure.get("geometry_source", ""))
     symavg = parse_key_values(sections.get("symmetry_averaging", []))
     rotavg = parse_key_values(sections.get("rotational_averaging", []))  # PCS_PATCH_TORSIONAL_ENSEMBLE_PHASE2
     rotgroups = parse_rotational_group_rows(sections.get("rotational_groups", []))
@@ -1389,6 +1559,7 @@ def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
     _set_entry(state, "pcs_min_entry", pcs_model.get("pcs_min", "-10.0"))
     _set_entry(state, "pcs_max_entry", pcs_model.get("pcs_max", "10.0"))
     _set_entry(state, "pcs_interval_entry", pcs_model.get("pcs_interval", "0.5"))
+    _set_entry(state, "plot_radius_entry", pcs_model.get("plot_radius", "10"))
     _set_var(state, "plot_90_var", _parse_bool(pcs_model.get("plot_90", "false")))
 
     ax = _parse_float(rotation.get("x", "0.0"))
@@ -1426,6 +1597,10 @@ def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
     from logic.conformer_workflow import parse_project_payload
     mc = parse_key_values(sections.get("multi_conformer", []))
     conformers, mc_options, mc_result = parse_project_payload(json.loads(mc["payload_json"]) if mc.get("payload_json") else None)
+    if project.imported_ensemble and project.imported_ensemble.get("xyz_metadata"):
+        from logic.conformer_workflow import restore_scan_parents
+        provenance = parse_key_values(sections.get("provenance", []))
+        restore_scan_parents(conformers, mc_result, project.imported_ensemble, provenance.get("source_path"))
     state["advfit_conformers"] = conformers
     state["advfit_mc_options"] = mc_options
     state["advfit_mc_last_result"] = mc_result
@@ -1631,6 +1806,12 @@ def _apply_parsed_project(project: ParsedPCSProject, state: dict) -> None:
     if callable(refresh_search):
         refresh_search()
 
+    restore = state.get("restore_imported_ensemble")
+    if restore:
+        restore(project.imported_ensemble)
+    restore_scan = state.get("restore_motion_scan")
+    if restore_scan:
+        restore_scan(project.motion_scan)
     state["current_project_path"] = str(path)
 
 

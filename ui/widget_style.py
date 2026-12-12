@@ -155,7 +155,7 @@ def _face(image, paint):
     image.put(" ".join(rows))
 
 
-def button_skin(root, style, name, palette, role="Secondary", parent=None):
+def button_skin(root, style, name, palette, role="Secondary", parent=None, *, indicator="Menubutton.indicator"):
     """Only change the face; retain the caller's font, padding and anchor."""
     p = palette
     parent = parent or p["surface"]
@@ -179,9 +179,56 @@ def button_skin(root, style, name, palette, role="Secondary", parent=None):
     kind = "Menubutton" if name.endswith("TMenubutton") else "Button"
     children = [(kind + ".label", {"sticky": "nswe"})]
     if kind == "Menubutton":
-        children.insert(0, ("Menubutton.indicator", {"side": "right", "sticky": ""}))
+        children.insert(0, (indicator, {"side": "right", "sticky": ""}))
     style.layout(name, [(element, {"sticky": "nswe", "children": [
         (kind + ".padding", {"sticky": "nswe", "children": children})]})])
+
+
+def _paint_chevron(image, paint):
+    direction, color, half, stroke, left, top = paint
+    if direction == "blank":
+        return
+    for i in range(2 * half + 1):
+        across = half - abs(i - half)
+        x, y = (across, i) if direction == "right" else (i, across)
+        image.put(color, to=(left + x, top + y, left + x + stroke, top + y + stroke))
+
+
+def atom_scope_skin(root, style, palette):
+    scale = tk_scale_factor(root)
+    half = max(3, round(3 * scale))
+    stroke = max(1, round(1.5 * scale))
+    gap = max(5, round(5 * scale))
+    width = gap + 2 * half + stroke
+    height = half + stroke
+    element = f"PCS.AtomScope{width}x{height}.indicator"
+
+    _images(root, style, element, (width, height), _paint_chevron,
+            [(state, ("down", color, half, stroke, gap, 0))
+             for state, color in (("", palette["muted"]), ("disabled", palette["disabled_text"]))])
+    name = "AtomScope.TMenubutton"
+    button_skin(root, style, name, palette, indicator=element)
+    style.configure(name, padding=style.lookup("TButton", "padding"),
+                    font=style.lookup("TButton", "font"))
+
+
+def motion_tree_skin(root, style, palette):
+    scale = tk_scale_factor(root)
+    half = max(3, round(3 * scale))
+    stroke = max(1, round(1.5 * scale))
+    slot = max(14, round(16 * scale))
+    element = f"PCS.MotionTree{slot}.indicator"
+    states = []
+    # Tk Treeview supplies user1 for open branches and user2 for leaves.
+    for state, direction in (("", "down"), ("user2", "blank"), ("!user1", "right")):
+        wide, tall = (half, 2 * half) if direction == "right" else (2 * half, half)
+        states.append((state, (direction, palette["text"], half, stroke,
+                               (slot - wide - stroke) // 2, (slot - tall - stroke) // 2)))
+    _images(root, style, element, (slot, slot), _paint_chevron, states)
+    layout = style.layout("Treeview.Item")
+    children = layout[0][1]["children"]
+    style.layout("Motion.Treeview.Item", [(layout[0][0], dict(layout[0][1], children=[
+        (element if name == "Treeitem.indicator" else name, options) for name, options in children]))])
 
 
 def _without_focus(layout):

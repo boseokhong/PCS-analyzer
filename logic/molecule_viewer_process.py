@@ -18,6 +18,7 @@ import threading
 import time
 import uuid
 
+from logic.molecule_viewer_protocol import scene_has_ref
 from logic.molecule_viewer_protocol import (
     EVENT_PREFIX, MAX_EVENT_BYTES, MAX_SCENE_BYTES, event_for, matches_scene, validate_scene,
 )
@@ -205,7 +206,7 @@ class MoleculeViewerProcess:
         refs = list(refs)
         if any(type(ref) is not int for ref in refs):
             raise ValueError("Selection must contain integer Ref IDs")
-        primary = refs[:1] if refs and refs[0] in self.scene["ref_ids"] else []
+        primary = refs[:1] if refs and scene_has_ref(self.scene, refs[0]) else []
         self._selection_revision += 1
         self._commands.selection(event_for(self.scene, "selection", ref_ids=primary,
                                           selection_revision=self._selection_revision))
@@ -294,7 +295,7 @@ class MoleculeViewerProcess:
                 sequence = event.get("pick_sequence")
                 if (event.get("origin") != "viewer" or not isinstance(refs, list)
                         or len(refs) != 1 or type(refs[0]) is not int
-                        or refs[0] not in self.scene["ref_ids"]
+                        or not scene_has_ref(self.scene, refs[0])
                         or type(sequence) is not int or sequence <= self._pick_sequence
                         or type(event.get("host_selection_revision")) is not int
                         or event["host_selection_revision"] != self._selection_revision):

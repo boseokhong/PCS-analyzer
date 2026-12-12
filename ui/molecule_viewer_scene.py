@@ -24,6 +24,9 @@ class MolecularSceneRenderer:
         self.sphere_detail = "Standard"
         self.atoms = {}
         self.actor_refs = {}
+        self.overlay_actors = []
+        self.overlay_picks = {}
+        self.overlay_marks = []
         self.bonds = None
         self.annotations = []
         self.scalar_bar = None
@@ -97,6 +100,7 @@ class MolecularSceneRenderer:
                                                   smooth_shading=True, reset_camera=False, render=False)
                 self.atoms[ref] = actor
                 self.atom_kinds[ref] = ref in self.averaged
+            actor.SetVisibility(not scene.get("ensemble_layers"))
             actor.SetPosition(*xyz)
             actor.SetScale(radius * (1.18 ** .5 if ref in self.averaged else 1))
             actor.GetProperty().SetColor(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)))
@@ -114,6 +118,8 @@ class MolecularSceneRenderer:
         self.highlight.SetVisibility(False)
         self.average_highlight.SetVisibility(False)
         self._reference(scene.get("reference"))
+        if scene.get("ensemble_layers") or getattr(self, "overlay_actors", None):
+            self._overlay(scene.get("ensemble_layers", []))
         self._presentation(presentation)
         self.camera_controls.update(scene)
         if self.camera_controls.available and getattr(self, "bond_sizing", None) is not None:
@@ -170,7 +176,7 @@ class MolecularSceneRenderer:
             self.appearance.forget(self.bonds)
             self.plotter.remove_actor(self.bonds, reset_camera=False, render=False)
             self.bonds = None
-        if scene["bonds"]:
+        if scene["bonds"] and not scene.get("ensemble_layers"):
             cylinder = self.appearance.bond_mode == "Cylinder"
             bonds = scene["bonds"]
             if cylinder:
@@ -334,11 +340,61 @@ class MolecularSceneRenderer:
             self.plotter.renderer.AddActor2D(legend)
             self.averaging_legend = legend
 
+    def _overlay(self, layers):
+        import numpy as np
+        for actor in self.overlay_actors:
+            self.plotter.remove_actor(actor, reset_camera=False, render=False)
+        self.overlay_actors.clear()
+        self.overlay_picks.clear()
+        self.overlay_marks.clear()
+        for layer in layers:
+            if not layer["coords"]:
+                continue
+            points = np.asarray(layer["coords"])
+            options = dict(color=layer["color"], reset_camera=False, render=False)
+            refs = layer["ref_ids"]
+
+            def add_geometry(mesh, pick_refs, **style):
+                actor = self.plotter.add_mesh(mesh, **{**options, **style})
+                self.overlay_actors.append(actor)
+                self.overlay_picks[actor.GetAddressAsString("")] = pick_refs
+                self.picker.AddPickList(actor)
+
+            cloud = self.scene.get("ensemble_atom_cloud", False)
+            markers = self.scene.get("ensemble_atom_markers", False)
+            if not cloud or layer.get("active", layer is layers[0]):
+                edges = np.asarray(layer["edges"], dtype=int).reshape(-1, 2)
+                if len(edges):
+                    lines = self.pv.PolyData()
+                    lines.points = points
+                    lines.lines = np.column_stack((np.full(len(edges), 2), edges)).ravel()
+                    add_geometry(lines, refs, line_width=1.6, opacity=.8)
+                isolated = np.flatnonzero(~np.isin(np.arange(len(points)), edges))
+                if len(isolated) and not markers:
+                    add_geometry(self.pv.PolyData(points[isolated]), [refs[i] for i in isolated],
+                                 point_size=4, render_points_as_spheres=True)
+            if cloud:
+                add_geometry(self.pv.PolyData(points), refs, color="#399cb7", point_size=4,
+                             render_points_as_spheres=True, opacity=.28)
+            if markers:
+                add_geometry(self.pv.PolyData(points), refs, point_size=7,
+                             render_points_as_spheres=True, opacity=.85)
+            mark = self.plotter.add_mesh(self.sphere, pickable=False, name=f"overlay-ref-{layer['number']}", **options)
+            mark.SetVisibility(False)
+            mark.SetScale(.23)
+            self.overlay_actors.append(mark)
+            self.overlay_marks.append((mark, dict(zip(layer["ref_ids"], points))))
+
     def select(self, refs):
+        for mark, positions in getattr(self, "overlay_marks", ()):
+            point = positions.get(refs[0]) if refs else None
+            mark.SetVisibility(point is not None)
+            if point is not None:
+                mark.SetPosition(*point)
         for ref in self.averaged:
             selected = bool(refs) and ref == refs[0]
             self.atoms[ref].SetScale(self.radius_by_ref[ref] * ((1.35 if selected else 1.18) ** .5))
-        actor = self.atoms.get(refs[0]) if refs else None
+        actor = self.atoms.get(refs[0]) if refs and not getattr(self, "overlay_marks", ()) else None
         averaged = bool(refs) and refs[0] in self.averaged
         self.highlight.SetVisibility(actor is not None and not averaged)
         self.average_highlight.SetVisibility(actor is not None and averaged)
@@ -371,6 +427,11 @@ class MolecularSceneRenderer:
         if self.picker.Pick(x, y, 0, self.plotter.renderer):
             actor = self.picker.GetActor()
             ref = self.actor_refs.get(actor.GetAddressAsString("")) if actor is not None else None
+            if ref is None and actor is not None:
+                refs = self.overlay_picks.get(actor.GetAddressAsString(""), ())
+                i = self.picker.GetPointId()
+                if 0 <= i < len(refs):
+                    ref = refs[i]
             if ref is not None:
                 self.on_pick(ref)
 

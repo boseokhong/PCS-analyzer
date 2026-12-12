@@ -28,6 +28,10 @@ def _safe_float(x):
         return None
 
 def _get_selected_ref_id(state):
+    frame_var = state.get("ensemble_frame_var")
+    if frame_var and frame_var.get() != "Source":
+        from logic.selection_context import ensure_selection_hub
+        return ensure_selection_hub(state).context.primary_ref_id
     tree = state.get("tree")
     if tree is None:
         return None
@@ -40,6 +44,7 @@ def _get_selected_ref_id(state):
         return None
 
 def _set_result_box_text(state, text):
+    state["cartesian_result_text"] = text
     box = state.get("plot_result_box")
     if box is None:
         return
@@ -51,7 +56,82 @@ def _set_result_box_text(state, text):
     except Exception:
         pass
 
+def _mean_plot_rows(frames, shifts, count):
+    """Accumulate per-Ref means and sample SD without retaining frame arrays."""
+    stats = {}
+    for frame in frames:
+        for ref, label in zip(frame["ref_ids"], frame["labels"]):
+            observed = _safe_float(shifts.get(ref))
+            if observed is None or not np.isfinite(observed):
+                continue
+            row = stats.setdefault(ref, dict(ref_id=ref, atom=label, dexp=observed,
+                                             gi=0.0, dpcs=0.0, n=0, m2=0.0))
+            g, pcs = frame["gax"][ref], frame["pcs"][ref]
+            if np.isfinite(g) and np.isfinite(pcs):
+                row["n"] += 1
+                delta = g - row["gi"]
+                row["gi"] += delta / row["n"]
+                row["m2"] += delta * (g - row["gi"])
+                row["dpcs"] += (pcs - row["dpcs"]) / row["n"]
+    rows = []
+    for row in stats.values():
+        if row["n"] == count:
+            row["gax_sd"] = np.sqrt(max(0.0, row["m2"]) / (count - 1))
+            row["residual"] = row["dexp"] - row["dpcs"]
+            rows.append(row)
+    return rows, len(stats) - len(rows)
+
+
 def _build_plot_rows(state):
+    numbers = state.get("ensemble_selected_numbers", tuple)()
+    mean = state.get("plot_mean_frames_var")
+    state["cartesian_mean_description"] = ""
+    provenance = state.get("ensemble_frame_provenance", dict)()
+    state["cartesian_frame_provenance"] = provenance
+    if mean is not None and mean.get():
+        if len(numbers) > 1:
+            summary = state.get("ensemble_summary", lambda _: None)(numbers)
+            shifts = state.get("delta_exp_values", {})
+            if summary:
+                from logic.visibility import visible_ref_id_set
+                frame = summary.reference
+                atoms = list(zip(frame["elements"], *frame["coords"].T))
+                visible = visible_ref_id_set(state, atom_data=atoms, ref_ids=frame["ref_ids"])
+                rows, omitted = [], 0
+                for ref, i in summary.index.items():
+                    observed = _safe_float(shifts.get(ref))
+                    if ref not in visible or observed is None or not np.isfinite(observed):
+                        continue
+                    gi, pcs = summary.gax[i], summary.pcs[i]
+                    if not (np.isfinite(gi) and np.isfinite(pcs)):
+                        omitted += 1
+                        continue
+                    rows.append(dict(ref_id=ref, atom=frame["labels"][i], dexp=observed,
+                                     gi=gi, dpcs=pcs, gax_sd=summary.gax_sd[i],
+                                     residual=observed-pcs))
+            else:
+                rows, omitted = _mean_plot_rows(state["ensemble_regression_frames"](numbers),
+                                                shifts, len(numbers))
+            identity = provenance.get("frame_ids", {})
+            from logic.export_utils import frame_list_text
+            ids = frame_list_text(identity.get(n, n) for n in numbers)
+            description = f"mean of {len(numbers)} selected frames ({ids}), equal weights"
+            if omitted:
+                description += f" · {omitted} incomplete Refs excluded"
+            state["cartesian_mean_description"] = description
+            return rows
+        mean.set(False)
+    frame = state.get("ensemble_unscoped_frame", lambda: None)()
+    if frame is not None:
+        shifts = state.get("delta_exp_values", {})
+        rows = []
+        for ref, atom in zip(frame["ref_ids"], frame["labels"]):
+            observed = _safe_float(shifts.get(ref))
+            if observed is not None and np.isfinite(observed):
+                predicted = frame["pcs"][ref]
+                rows.append(dict(ref_id=ref, atom=atom, gi=frame["gax"][ref],
+                                 dexp=observed, dpcs=predicted, residual=observed - predicted))
+        return rows
     tree = state.get("tree")
     if tree is None:
         return []
@@ -117,14 +197,21 @@ def _update_selection_status(state, rows=None):
     else:
         var.set("All points")
 
-def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="all"):
+def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="all", geometry="", frame_metadata=None, fit=None):
+    provenance_lines = [f"{label}: {value}" for label, value in (frame_metadata or {}).items()]
     if not rows:
+        if provenance_lines:
+            return "\n".join(([geometry] if geometry else []) + provenance_lines +
+                             ["No complete assigned Refs for regression."])
+        if geometry:
+            return f"Geometry        : {geometry}\nNo complete assigned Refs for regression."
         return "No assigned δ_Exp values.\n\nImport or enter δ_Exp values to populate the plot."
 
     x = np.asarray([r["gi"] for r in rows], dtype=float)
     y = np.asarray([r["dexp"] for r in rows], dtype=float)
 
-    fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
+    if fit is None:
+        fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
 
     slope = fit["slope"]
     intercept = fit["intercept"]
@@ -149,6 +236,10 @@ def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="
     lines.append(f"n points        : {len(rows)}")
     lines.append(f"fit mode        : {'through origin' if force_origin else 'with intercept'}")
     lines.append(f"fit scope       : {fit_scope}")
+
+    if geometry:
+        lines.append(f"geometry        : {geometry}")
+    lines.extend(provenance_lines)
 
     if np.isfinite(slope):
         lines.append("")
@@ -196,7 +287,8 @@ def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="
             "Δχ_ax 95% CI    : N/A"
         )
     else:
-        lines.append("Need at least 2 points for regression.")
+        lines.append("Need at least 2 points for regression." if len(rows) < 2 else
+                     "Insufficient G_ax variation for this regression.")
 
     if selected_ref is not None:
         sel = next((r for r in rows if r["ref_id"] == selected_ref), None)
@@ -206,16 +298,25 @@ def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="
             lines.append("-" * 30)
             lines.append(f"Ref             : {sel['ref_id']}")
             lines.append(f"Atom            : {sel['atom']}")
-            lines.append(f"G_ax            : {sel['gi']:.2e}")
+            if geometry:
+                lines.append(f"Mean G_ax       : {sel['gi']:.2e}")
+                lines.append(f"G_ax SD (frames): {sel['gax_sd']:.2e}")
+                if np.isfinite(slope):
+                    fitted = slope * sel['gi'] + intercept
+                    lines.append(f"Fitted δ        : {fitted:.6g}")
+                    lines.append(f"Fit residual    : {sel['dexp'] - fitted:.6g}")
+            else:
+                lines.append(f"G_ax            : {sel['gi']:.2e}")
             lines.append(f"δ_Exp           : {sel['dexp']:.6g}")
             if sel["dpcs"] is not None:
-                lines.append(f"δ_PCS           : {sel['dpcs']:.6g}")
-            if sel["residual"] is not None:
+                label = "Mean tensor PCS" if geometry else "δ_PCS"
+                lines.append(f"{label:16}: {sel['dpcs']:.6g}")
+            if not geometry and sel["residual"] is not None:
                 lines.append(f"Residual        : {sel['residual']:.6g}")
 
     return "\n".join(lines)
 
-def _install_pick_handler(state, ax, rows, artists):
+def _install_pick_handler(state, ax, pick_overlay=None):
     canvas = state.get("cartesian_canvas")
     if canvas is None:
         return
@@ -227,7 +328,6 @@ def _install_pick_handler(state, ax, rows, artists):
         except Exception:
             pass
 
-    row_by_id = state.get("row_by_id", {})
     tree = state.get("tree")
 
     def _on_click(event):
@@ -236,28 +336,35 @@ def _install_pick_handler(state, ax, rows, artists):
         if state.get("cartesian_selector_active", False):
             return
 
-        if event.inaxes != ax:
-            return
-        if event.xdata is None or event.ydata is None:
+        if event.inaxes != ax or event.xdata is None or event.ydata is None:
             return
 
-        best = None
-        best_dist = None
-
-        for row, art in zip(rows, artists):
-            offsets = art.get_offsets()
-            if len(offsets) == 0:
-                continue
-            px, py = offsets[0]
-            dist = (px - event.xdata) ** 2 + (py - event.ydata) ** 2
-            if best_dist is None or dist < best_dist:
-                best_dist = dist
-                best = row
-
-        if best is None:
+        rows = state.get("cartesian_plot_rows", ())
+        if not rows:
+            if pick_overlay:
+                pick_overlay(event)
             return
-
+        if state.get("cartesian_mean_description"):
+            pixels = ax.transData.transform([(r["gi"], r["dexp"]) for r in rows])
+            delta = pixels - (event.x, event.y)
+            distances = np.einsum("ij,ij->i", delta, delta)
+            index = int(np.argmin(distances))
+            # A nearby frame point should win only when closer than the mean point.
+            if pick_overlay and distances[index] > 1 and pick_overlay(
+                    event, max_distance_sq=min(49, distances[index])):
+                return
+            best = rows[index]
+        else:
+            if pick_overlay and pick_overlay(event):
+                return
+            best = min(rows, key=lambda row: (row["gi"] - event.xdata)**2 +
+                                             (row["dexp"] - event.ydata)**2)
         ref_id = best["ref_id"]
+        row_by_id = state.get("row_by_id", {})
+        frame_var = state.get("ensemble_frame_var")
+        if frame_var and frame_var.get() != "Source":
+            from logic.selection_context import publish_ref_selection
+            publish_ref_selection(state, [ref_id], source="ensemble_cartesian")
         if tree is not None and ref_id in row_by_id:
             item = row_by_id[ref_id]
             tree.selection_set(item)
@@ -338,6 +445,10 @@ def _linear_fit(x, y, force_origin=False, ci_level=0.95):
             "intercept_ci": (0.0, 0.0),
         }
 
+    # An intercept and slope cannot be identified when every x is identical.
+    if np.ptp(x) == 0:
+        return _linear_fit([], [], ci_level=ci_level)
+
     # with intercept
     res = stats.linregress(x, y)
     slope = float(res.slope)
@@ -396,16 +507,17 @@ def _row_tooltip_text(row):
     lines = [
         f"Ref: {row['ref_id']}",
         f"Atom: {row['atom']}",
-        f"G_ax: {row['gi']:.2e}",
+        f"{'Mean G_ax' if 'gax_sd' in row else 'G_ax'}: {row['gi']:.2e}",
         f"δ_Exp: {row['dexp']:.6g}",
     ]
     if row["dpcs"] is not None:
         lines.append(f"δ_PCS: {row['dpcs']:.6g}")
     if row["residual"] is not None:
-        lines.append(f"Residual: {row['residual']:.6g}")
+        label = "Tensor residual" if "gax_sd" in row else "Residual"
+        lines.append(f"{label}: {row['residual']:.6g}")
     return "\n".join(lines)
 
-def _install_hover_handler(state, ax, rows, artists):
+def _install_hover_handler(state, ax):
     canvas = state.get("cartesian_canvas")
     if canvas is None:
         return
@@ -430,12 +542,6 @@ def _install_hover_handler(state, ax, rows, artists):
     )
     annot.set_visible(False)
 
-    x_vals = np.asarray([r["gi"] for r in rows], dtype=float)
-    y_vals = np.asarray([r["dexp"] for r in rows], dtype=float)
-
-    x_span = max(float(np.max(x_vals) - np.min(x_vals)), 1e-12)
-    y_span = max(float(np.max(y_vals) - np.min(y_vals)), 1e-12)
-
     # 데이터 범위에 따라 hover 허용 반경 설정
     hover_thr2 = (0.03 ** 2 + 0.03 ** 2)  # normalized distance^2
 
@@ -456,12 +562,13 @@ def _install_hover_handler(state, ax, rows, artists):
         best = None
         best_d2 = None
 
-        for row, art in zip(rows, artists):
-            offsets = art.get_offsets()
-            if len(offsets) == 0:
-                continue
-
-            px, py = offsets[0]
+        rows = state.get("cartesian_plot_rows", ())
+        if not rows:
+            return
+        x_span = max(np.ptp([r["gi"] for r in rows]), 1e-12)
+        y_span = max(np.ptp([r["dexp"] for r in rows]), 1e-12)
+        for row in rows:
+            px, py = row["gi"], row["dexp"]
             dx = (px - event.xdata) / x_span
             dy = (py - event.ydata) / y_span
             d2 = dx * dx + dy * dy
@@ -544,16 +651,7 @@ def _current_force_origin(state):
     return bool(var.get()) if var is not None else False
 
 def _write_plot_summary_txt(state, path):
-    rows = state.get("cartesian_plot_rows", []) or _build_plot_rows(state)
-    selected_ref = _get_selected_ref_id(state)
-    force_origin = _current_force_origin(state)
-
-    text = _format_result_text(
-        rows,
-        selected_ref=selected_ref,
-        force_origin=force_origin,
-    )
-
+    text = state["cartesian_result_text"]
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
         f.write("\n")
@@ -563,7 +661,30 @@ def _write_plot_points_csv(state, path):
 
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
-        writer.writerow(["Ref", "Atom", "G_ax", "δ_Exp", "δ_PCS", "Residual"])
+        provenance = state.get("cartesian_frame_provenance", {})
+        metadata = provenance.get("metadata", {})
+        columns = ["Ref", "Atom", "G_ax", "δ_Exp", "δ_PCS", "Residual"]
+        if state.get("cartesian_mean_description"):
+            writer.writerow(["Geometry", "Ref", "Atom", "Mean G_ax", "δ_Exp", "Mean tensor PCS",
+                             "Tensor residual", "G_ax SD across frames", *metadata])
+            for row in rows:
+                writer.writerow([state["cartesian_mean_description"], row["ref_id"], row["atom"],
+                                 row["gi"], row["dexp"], row["dpcs"], row["residual"], row["gax_sd"], *metadata.values()])
+            return
+        layers = state.get("ensemble_unscoped_layers", lambda: [])()
+        if layers:
+            writer.writerow(["Frame", *columns, *metadata])
+            shifts = state.get("delta_exp_values", {})
+            for layer in layers:
+                for ref, atom in zip(layer["ref_ids"], layer["labels"]):
+                    observed = _safe_float(shifts.get(ref))
+                    if observed is not None and np.isfinite(observed):
+                        predicted = layer["pcs"][ref]
+                        writer.writerow([provenance.get("frame_ids", {}).get(layer["number"], layer["number"]),
+                                         ref, atom, layer["gax"][ref],
+                                         observed, predicted, observed - predicted, *metadata.values()])
+            return
+        writer.writerow([*columns, *metadata])
         for r in rows:
             writer.writerow([
                 r.get("ref_id"),
@@ -571,7 +692,7 @@ def _write_plot_points_csv(state, path):
                 r.get("gi"),
                 r.get("dexp"),
                 r.get("dpcs"),
-                r.get("residual"),
+                r.get("residual"), *metadata.values(),
             ])
 
 # plot graph
@@ -586,6 +707,11 @@ def plot_cartesian_graph(state):
     force_origin = bool(state.get("plot_force_origin_var").get()) if state.get(
         "plot_force_origin_var") is not None else False
 
+    if state.get("_rotation_preview"):
+        refresh = getattr(fig, "_rotate_cartesian", None)
+        if refresh and refresh(rows):
+            return
+    fig._rotate_cartesian = None
     fig.clear()
     ax = fig.add_subplot(111)
     fonts = state.get("fonts", {}) or {}
@@ -596,7 +722,11 @@ def plot_cartesian_graph(state):
     plot_annotation = fonts.get("plot_annotation", 7)
     ax.set_axisbelow(True)
 
+    frame_var = state.get("ensemble_frame_var")
     if not rows:
+        if frame_var and frame_var.get() != "Source":
+            ax.text(.5, .6, "No assigned experimental shifts for visible atoms",
+                    transform=ax.transAxes, ha="center")
         ax.set_xlabel(r"Axial geometrical factor ($G_{ax}$)", fontsize=plot_label)
         ax.set_ylabel(r"Chemical shift, $\delta_{Exp}$ (ppm)", fontsize=plot_label)
         ax.set_title(r"$G_{ax}$ vs $\delta_{Exp}$", fontsize=plot_title, pad=10)
@@ -610,9 +740,15 @@ def plot_cartesian_graph(state):
                 selected_ref=None,
                 force_origin=force_origin,
                 fit_scope="all points",
+                geometry=state.get("cartesian_mean_description"),
+            frame_metadata=state.get("cartesian_frame_provenance", {}).get("metadata"),
             )
         )
         _disconnect_plot_callbacks(state)
+        from ui.ensemble_overlay_plot import draw_overlay
+        pick_overlay = draw_overlay(state, ax, "cartesian")
+        if pick_overlay:
+            _install_pick_handler(state, ax, pick_overlay)
         canvas.draw()
         _refresh_context_commands(state)
         return
@@ -686,6 +822,7 @@ def plot_cartesian_graph(state):
         )
         artists.append(art)
 
+    fit_line = annotation = None
     if len(fit_rows) >= 2:
         fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
         slope = fit["slope"]
@@ -698,14 +835,14 @@ def plot_cartesian_graph(state):
             if fit_scope == "all points":
                 label = "Linear fit (b=0)" if force_origin else "Linear fit"
 
-            ax.plot(xx, yy, color="#222222", linewidth=1.6, label=label)
+            fit_line, = ax.plot(xx, yy, color="#222222", linewidth=1.6, label=label)
 
     if selected_ref is not None:
         sel = next((r for r in rows if r["ref_id"] == selected_ref), None)
         if sel is not None:
             ann_text = f"{sel['atom']} (Ref {sel['ref_id']})\nδ = {sel['dexp']:.4g}"
 
-            ax.annotate(
+            annotation = ax.annotate(
                 ann_text,
                 xy=(sel["gi"], sel["dexp"]),
                 xytext=(14, 14),
@@ -739,9 +876,14 @@ def plot_cartesian_graph(state):
             handles, labels, loc="best", fontsize=plot_legend, framealpha=0.95,
         )
 
+    from ui.ensemble_overlay_plot import draw_overlay
+    before_overlay = set(ax.get_children())
+    pick_overlay = draw_overlay(state, ax, "cartesian")
+    if pick_overlay and not state.get("cartesian_mean_description"):
+        fit_scope += f" · frame {frame_var.get()}"
     if not state.get("cartesian_selector_active", False):
-        _install_pick_handler(state, ax, rows, artists)
-        _install_hover_handler(state, ax, rows, artists)
+        _install_pick_handler(state, ax, pick_overlay)
+        _install_hover_handler(state, ax)
 
     _set_result_box_text(
         state,
@@ -750,8 +892,69 @@ def plot_cartesian_graph(state):
             selected_ref=selected_ref,
             force_origin=force_origin,
             fit_scope=fit_scope,
+            geometry=state.get("cartesian_mean_description"),
+            frame_metadata=state.get("cartesian_frame_provenance", {}).get("metadata"),
         )
     )
+    from ui.rotation_artists import RotationArtists
+    moving = RotationArtists(ax, artists + [a for a in (fit_line, annotation) if a is not None])
+    moving.overlay = [a for a in ax.get_children() if a not in before_overlay]
+    moving.artists.extend(moving.overlay)
+    row_ids = tuple(row["ref_id"] for row in rows)
+
+    batches = {}
+    def rotate(current):
+        if tuple(r["ref_id"] for r in current) != row_ids or not current:
+            return False
+        fitted = _get_active_rows_for_fit(state, current)
+        gx = np.array([r["gi"] for r in fitted])
+        shifts = np.array([r["dexp"] for r in fitted])
+        result = None
+        if fit_line is not None:
+            result = _linear_fit(gx, shifts, force_origin=force_origin, ci_level=.95)
+            if not np.isfinite(result["slope"]):
+                return False
+            xx = np.array([gx.min(), gx.max()])
+            fit_line.set_data(xx, result["slope"] * xx + result["intercept"])
+        elif len(fitted) >= 2:
+            return False
+        data = np.array([(row["gi"], row["dexp"]) for row in current])
+        if not batches:
+            for i, artist in enumerate(artists):
+                key = (artist.get_zorder(), artist.get_alpha())
+                if key not in batches:
+                    batch = ax.scatter([], [], zorder=key[0], alpha=key[1])
+                    batches[key] = (batch, [])
+                    moving.artists.append(batch)
+                batches[key][1].append(i)
+                artist.set_visible(False)
+                moving.artists.remove(artist)
+            for batch, indices in batches.values():
+                batch.set_sizes([artists[i].get_sizes()[0] for i in indices])
+                batch.set_edgecolors([artists[i].get_edgecolors()[0] for i in indices])
+                batch.set_linewidths([artists[i].get_linewidths()[0] for i in indices])
+        for batch, indices in batches.values():
+            batch.set_offsets(data[indices])
+            batch.set_facecolors([_point_color_from_dpcs(current[i]["dpcs"]) for i in indices])
+        if annotation is not None:
+            annotation.xy = data[row_ids.index(selected_ref)]
+        if pick_overlay and not pick_overlay.rotate():
+            return False
+        # Rebuild the current data limits, including the two origin guides.
+        extents = [data, np.zeros((1, 2))]
+        if fit_line is not None:
+            extents.append(fit_line.get_xydata())
+        extents.extend(a.get_offsets() for a in moving.overlay if hasattr(a, "get_offsets"))
+        ax.dataLim.update_from_data_xy(np.concatenate(extents), ignore=True)
+        ax.autoscale_view()
+        _set_result_box_text(state, _format_result_text(
+            fitted, selected_ref=selected_ref, force_origin=force_origin, fit_scope=fit_scope, fit=result,
+            geometry=state.get("cartesian_mean_description"),
+            frame_metadata=state.get("cartesian_frame_provenance", {}).get("metadata")))
+        moving.paint()
+        return True
+
+    fig._rotate_cartesian = rotate
     canvas.draw()
     _refresh_context_commands(state)
 

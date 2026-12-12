@@ -11,6 +11,10 @@ MAX_EVENT_BYTES = 8192
 EVENT_PREFIX = "PCS_MOLECULE_VIEWER "
 
 
+def scene_has_ref(scene, ref):
+    return ref in scene["ref_ids"] or any(ref in layer["ref_ids"] for layer in scene.get("ensemble_layers", ()))
+
+
 def validate_scene(scene):
     """Validate the initial snapshot before importing any graphics backend."""
     if (not isinstance(scene, dict) or type(scene.get("protocol_version")) is not int
@@ -62,6 +66,31 @@ def validate_scene(scene):
             raise ValueError("Nonfinite or nonnumeric coordinate")
         if type(radius) not in (int, float) or not math.isfinite(radius) or radius <= 0:
             raise ValueError("Invalid display radius")
+    for key in ("ensemble_atom_markers", "ensemble_atom_cloud"):
+        if key in scene and type(scene[key]) is not bool:
+            raise ValueError("Invalid ensemble display option")
+    layers = scene.get("ensemble_layers", [])
+    if not isinstance(layers, list):
+        raise ValueError("Invalid ensemble layers")
+    total = 0
+    for layer in layers:
+        if not isinstance(layer, dict) or type(layer.get("number")) is not int or layer["number"] < 1:
+            raise ValueError("Invalid ensemble frame")
+        refs, points, edges = (layer.get(key) for key in ("ref_ids", "coords", "edges"))
+        color = layer.get("color")
+        if (not isinstance(color, str) or len(color) != 7 or not color.startswith("#")
+                or not all(c in "0123456789abcdefABCDEF" for c in color[1:])):
+            raise ValueError("Invalid ensemble color")
+        if (not isinstance(refs, list) or not isinstance(points, list) or len(points) != len(refs)
+                or any(type(r) is not int or r <= 0 for r in refs) or len(set(refs)) != len(refs)):
+            raise ValueError("Invalid ensemble references")
+        total += len(refs)
+        if total > MAX_ATOMS or any(not isinstance(p, list) or len(p) != 3 or
+                any(type(x) not in (int, float) or not math.isfinite(x) for x in p) for p in points):
+            raise ValueError("Invalid or oversized ensemble geometry")
+        if not isinstance(edges, list) or any(not isinstance(e, (tuple, list)) or len(e) != 2 or
+                any(type(i) is not int or not 0 <= i < len(refs) for i in e) for e in edges):
+            raise ValueError("Invalid ensemble bonds")
     bonds = scene.get("bonds")
     if not isinstance(bonds, list) or len(bonds) > MAX_ATOMS * 12:
         raise ValueError("Invalid or oversized prototype bond list")

@@ -4,12 +4,18 @@ import re
 from pathlib import Path
 from tkinter import messagebox
 
+from logic.xdatcar import is_xdatcar
+
 SUPPORTED_PROJECT_EXTS = {".pcsp"}
 SUPPORTED_WORKSPACE_EXTS = {".pcsw"}
-SUPPORTED_STRUCTURE_EXTS = {".xyz", ".out", ".log"}
+SUPPORTED_STRUCTURE_EXTS = {".xyz", ".out", ".log", ".xdatcar"}
 SUPPORTED_DROP_EXTS = (
     SUPPORTED_PROJECT_EXTS | SUPPORTED_WORKSPACE_EXTS | SUPPORTED_STRUCTURE_EXTS
 )
+
+
+def is_structure_file(path: Path) -> bool:
+    return path.suffix.lower() in SUPPORTED_STRUCTURE_EXTS or is_xdatcar(path)
 
 
 def _split_drop_files(raw: str) -> list[str]:
@@ -70,7 +76,7 @@ def handle_dropped_file(state: dict, path: str) -> None:
             messagebox.showerror("Drag and Drop", "Workspace loader is not available.")
         return
 
-    if ext in SUPPORTED_STRUCTURE_EXTS:
+    if is_structure_file(p):
         fn = state.get("load_structure_file")
         if callable(fn):
             fn(str(p))
@@ -82,7 +88,7 @@ def handle_dropped_file(state: dict, path: str) -> None:
         "Unsupported file",
         "Supported drag-and-drop files are:\n"
         "*.pcsp, *.pcsw\n"
-        "*.xyz, *.out, *.log",
+        "*.xyz, *.out, *.log, XDATCAR, XDATCAR.*, *.xdatcar",
     )
 
 

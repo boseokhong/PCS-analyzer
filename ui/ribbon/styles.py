@@ -178,6 +178,7 @@ def configure_ribbon_styles(widget) -> None:
         # consumes the existing space below, without shifting the icon upward.
         anchor="n", justify="center", wraplength=primary_text_wrap,
     )
+    style.configure("Ensemble.Ribbon.Primary.TButton", wraplength=0)
     style.map(
         "Ribbon.Primary.TButton",
         background=[

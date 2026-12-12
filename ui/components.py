@@ -22,7 +22,9 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
 from logic.command_processor import process_command as _pc
-from logic.xyz_loader import load_structure
+from functools import lru_cache
+from logic.structure_frames import index_structure_frames
+from ui.geometry_navigator import EnsembleLoad, choose_geometry
 from logic.func_group_collapse import collapse_methyl_groups, collapse_cf3_groups
 from logic.torsional_ensemble import average_coordinates_independent
 
@@ -147,7 +149,7 @@ from logic.app_settings import load_app_state, save_app_state, is_reasonable_mai
 from ui.about_window import open_about_window
 from ui.update_window import check_for_updates_ui
 from logic.workspace_io import load_workspace, save_workspace
-from ui.drag_drop import enable_main_window_dnd
+from ui.drag_drop import enable_main_window_dnd, is_structure_file
 
 
 def _sync_legacy_pcs_tensor(state, *, source):
@@ -170,7 +172,7 @@ from ui.control_panel_style import (
 )
 from ui.customize_tools_window import open_customize_tools_window
 from ui.ribbon import ContextRibbonController, RibbonBar, RibbonIconService
-from ui.commands import CommandRegistry
+from ui.commands import Command, CommandRegistry
 from ui.document_tabs import DocumentTabStrip
 from ui.main_window_commands import register_main_window_commands
 from ui.menu_presenter import MenuCommandPresenter
@@ -214,6 +216,10 @@ def _apply_scale_theme(scale_widget, state):
     # legacy tk.Scale path for any remaining callers outside the inspector.
     if hasattr(scale_widget, "apply_theme"):
         try:
+            if scale_widget is state.get("rh_angle_z_slider"):
+                surface = ttk.Style(scale_widget).lookup("TFrame", "background")
+                if surface:
+                    palette = {**(palette or control_panel_palette(scale_widget)), "body": surface}
             scale_widget.apply_theme(palette)
         except Exception:
             pass
@@ -734,6 +740,9 @@ def _on_tree_select_update_pcs(state):
 
 # integrated helper
 def _on_tree_select_update_views(state):
+    tree = state["tree"]
+    if state.get("_rotation_rendered_selection") == (tree, tree.selection()):
+        return
     try:
         publish_tree_selection(state, source="pcs_table")
     except Exception:
@@ -1185,13 +1194,13 @@ def build_app():
             return _open_project_file_from_path(str(file_path))
         if ext == ".pcsw":
             return _open_workspace_file_from_path(str(file_path))
-        if ext in {".xyz", ".out", ".log"}:
+        if is_structure_file(file_path):
             return _load_xyz_from_path(state, str(file_path))
         messagebox.showwarning(
             "Unsupported file",
             "Supported files are:\n"
             "*.pcsp, *.pcsw\n"
-            "*.xyz, *.out, *.log",
+            "*.xyz, *.out, *.log, XDATCAR, XDATCAR.*, *.xdatcar",
             parent=root,
         )
         return False
@@ -1992,6 +2001,40 @@ def build_app():
     scrollbar = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=tree.yview)
     tree.configure(yscrollcommand=scrollbar.set); scrollbar.pack(side=tk.RIGHT, fill=tk.Y); tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     state['tree']=tree
+    range_columns = ("Min PCS", "Min frame", "Max PCS", "Max frame", "Range")
+    original_widths = {}
+    frame_tip = ToolTip(tree)
+    def configure_frame_columns(mean_mode):
+        frame_tip.set_hover_text("")
+        if mean_mode == bool(original_widths):
+            return
+        if mean_mode:
+            original_widths.update((col, tree.column(col, "width")) for col in columns)
+            order = (*columns[:-1], *range_columns, columns[-1])
+            tree.configure(columns=(*columns, *range_columns), displaycolumns=order)
+            for col, width in zip(order, (42, 44, 36, 36, 36, 82, 72, 72, 70, 72, 70, 62, 60)):
+                tree.heading(col, text="Frame" if col.endswith(" frame") else "Mean PCS" if col == "δ_PCS" else col)
+                tree.column(col, width=width, anchor="w" if col.endswith(" frame") else
+                            "e" if col in ("δ_PCS", "Min PCS", "Max PCS", "Range") else "center")
+        else:
+            tree.configure(displaycolumns="#all", columns=columns)
+            for col, width in original_widths.items():
+                tree.heading(col, text=col)
+                tree.column(col, width=width, anchor="w")
+            original_widths.clear()
+
+    def frame_hover(event):
+        text = ""
+        if original_widths and tree.identify_region(event.x, event.y) == "cell":
+            col = tree.column(tree.identify_column(event.x), "id")
+            frames = state.get("_pcs_frame_ties", {}).get((tree.identify_row(event.y), col))
+            if frames:
+                text = "Frames " + ", ".join(f"#{n}" for n in frames)
+        frame_tip.set_hover_text(text)
+
+    state["configure_frame_columns"] = configure_frame_columns
+    tree.bind("<Motion>", frame_hover, add="+")
+    tree.bind("<Leave>", lambda _: frame_tip.set_hover_text(""), add="+")
 
     # The table owns the fixed Data command surface. Only meaningful user
     # interaction activates it: programmatic selection restoration/rebuilds
@@ -2061,9 +2104,20 @@ def build_app():
         },
     )
     state["pcs_data_commands"] = pcs_data_commands
-    state["refresh_pcs_data_commands"] = (
-        lambda: refresh_pcs_data_commands(command_registry)
+    navigator_command = command_registry.create(
+        "app.view.geometry_navigator", "Geometry Navigator",
+        lambda: _load_xyz_from_path(state, state["current_structure_path"],
+                                    initial_frame=state["structure_frame_number"]),
+        enabled=lambda: _can_reopen_geometry(state),
+        icon="geometry_navigator", category="Data", group="Structure", presentation="primary",
+        description="Browse frames in the current structure's source file.",
     )
+
+    def refresh_data_commands():
+        refresh_pcs_data_commands(command_registry)
+        navigator_command.refresh()
+
+    state["refresh_pcs_data_commands"] = refresh_data_commands
 
     pcs_data_group = state["ribbon_pages"]["data"].add_group("Experimental PCS")
     pcs_data_ribbon_order = (
@@ -2099,6 +2153,10 @@ def build_app():
             state["stable_ribbon_buttons"][command_id] = group.add_button(
                 command_model=main_window_commands[command_id],
                 icon_resolver=state["ribbon_icons"].resolve,
+            )
+        if caption == "Structure":
+            state["stable_ribbon_buttons"][navigator_command.command_id] = group.add_button(
+                command_model=navigator_command, icon_resolver=state["ribbon_icons"].resolve,
             )
     # Home is now a complete, low-risk entry surface; Data remains the
     # persistent PCS-table workflow page immediately beside it.
@@ -2178,6 +2236,7 @@ def build_app():
 
     # Regression assumption is owned by the existing variable and presented
     # by the contextual Ribbon beside Fit.
+    state["plot_mean_frames_var"] = tk.BooleanVar(value=False)
     state["plot_force_origin_var"] = tk.BooleanVar(value=False)
 
     state["cartesian_selection_mode"] = "all"
@@ -2286,8 +2345,9 @@ def build_app():
         length=120,
         command=lambda v: on_angle_slider(state, 'z', v),
     )
-    _apply_scale_theme(angle_z_slider, state)
     state["rh_angle_z_slider"] = angle_z_slider
+    _apply_scale_theme(angle_z_slider, state)
+    angle_z_slider.bind("<<ThemeChanged>>", lambda _: _apply_scale_theme(angle_z_slider, state), add="+")
     attach_parameter_gesture(angle_z_slider, state, "Rotate structure · Z")
     angle_z_slider.pack(side="left", fill="x", expand=True)
 
@@ -2348,21 +2408,67 @@ def build_app():
 
     state["rh_tree"] = rh_tree
 
+    rh_ranges = {}
+    rh_tip = ToolTip(rh_tree, at_pointer=True)
+    range_cols = ("Range(ax)", "Range(ax+rh)")
+    def show_rh_range(event):
+        text = ""
+        if rh_ranges and rh_tree.identify_region(event.x, event.y) == "cell":
+            column = rh_tree.column(rh_tree.identify_column(event.x), "id")
+            item = rh_tree.identify_row(event.y)
+            if item and column in range_cols:
+                ref = int(rh_tree.set(item, "Ref"))
+                details = rh_ranges.get((ref, column), ())
+                lines = []
+                for label, (value, numbers) in zip(("Min", "Max"), details):
+                    frames_text = ", ".join(f"#{n}" for n in numbers)
+                    lines.append(f"{label} {value:+.3f} ppm  ·  {frames_text}")
+                text = "\n".join(lines)
+        rh_tip.set_hover_text(text)
+
+    rh_tree.bind("<Motion>", show_rh_range, add="+")
+    rh_tree.bind("<Leave>", lambda _: rh_tip.set_hover_text(""), add="+")
     def _rh_refresh_table():
+        rh_tip.set_hover_text("")
+        rh_ranges.clear()
         state["_rh_row_residuals"] = {}
-        for it in rh_tree.get_children():
-            rh_tree.delete(it)
+        previous = rh_tree.get_children()
+        reuse = state.get("_rotation_preview") and state.get("atom_data")
+        if not reuse:
+            rh_tree.delete(*previous)
+        summary = state.get("ensemble_summary", lambda: None)() if state.get("atom_data") else None
+        frames = [summary.reference] if summary else (
+            state.get("ensemble_table_frames", lambda: [])() if state.get("atom_data") else [])
+        mean_mode = summary is not None or len(frames) > 1
+        if mean_mode != (range_cols[0] in rh_tree["columns"]):
+            if mean_mode:
+                order = (*cols[:2], *cols[5:8], range_cols[0], cols[8], range_cols[1], *cols[9:])
+                rh_tree.configure(columns=(*cols, *range_cols), displaycolumns=order)
+            else:
+                rh_tree.configure(displaycolumns="#all", columns=cols)
+            for col, width in zip(cols, widths):
+                title = col.replace("δ_PCS", "Mean PCS") if mean_mode else col
+                rh_tree.heading(col, text=title)
+                rh_tree.column(col, width=width + (20 if mean_mode and col in cols[7:9] else 0),
+                               minwidth=40, anchor="center", stretch=False)
+            if mean_mode:
+                for col in range_cols:
+                    rh_tree.heading(col, text=col)
+                    rh_tree.column(col, width=96, minwidth=60, anchor="center", stretch=False)
         if not state.get("atom_data"):
             return
         try:
-            rows = build_rh_table_rows(state, filter_atoms)
+            rows = build_rh_table_rows(state, filter_atoms, frames=frames, ranges=rh_ranges, summary=summary)
         except Exception as e:
             state["messagebox"].showerror("Rhombicity", str(e))
             return
 
         use_axrh = bool(state.get("rh_calc_enabled", False))
 
-        for row in rows:
+        if reuse and len(rows) != len(previous):
+            rh_tree.delete(*previous)
+            reuse = False
+        for index, row in enumerate(rows):
             residual = None
             try:
                 # row layout:
@@ -2376,7 +2482,11 @@ def build_app():
                 residual = None
 
             tags = classify_residual_tag(state, residual)
-            item = rh_tree.insert("", "end", values=row, tags=tags)
+            if reuse:
+                item = previous[index]
+                rh_tree.item(item, values=row, tags=tags)
+            else:
+                item = rh_tree.insert("", "end", values=row, tags=tags)
             state["_rh_row_residuals"][item] = residual
 
         if hasattr(state["root"], "_stripe_treeview"):
@@ -2485,8 +2595,8 @@ def build_app():
         variable = state[key]
         variable.set(not bool(variable.get()))
 
-    def _toggle_plot_force_origin():
-        _toggle_boolean_var("plot_force_origin_var")
+    def _toggle_regression(key):
+        _toggle_boolean_var(key)
         plot_cartesian_graph(state)
 
     analysis_commands = register_gax_rhombicity_commands(
@@ -2502,7 +2612,8 @@ def build_app():
             "analysis.gax.regression.fit_selected": (
                 lambda: state["cartesian_fit_selected"](state)
             ),
-            "analysis.gax.regression.force_origin": _toggle_plot_force_origin,
+            "analysis.gax.regression.force_origin": lambda: _toggle_regression("plot_force_origin_var"),
+            "analysis.gax.regression.mean": lambda: _toggle_regression("plot_mean_frames_var"),
             "analysis.gax.selection.clear": (
                 lambda: state["cartesian_clear_selection"](state)
             ),
@@ -2553,6 +2664,11 @@ def build_app():
     state["gax_force_origin_check"] = gax_regression_group.add_checkbutton(
         command_model=analysis_commands["analysis.gax.regression.force_origin"],
         variable=state["plot_force_origin_var"],
+        on_change=lambda: plot_cartesian_graph(state),
+    )
+    state["gax_mean_frames_check"] = gax_regression_group.add_checkbutton(
+        command_model=analysis_commands["analysis.gax.regression.mean"],
+        variable=state["plot_mean_frames_var"],
         on_change=lambda: plot_cartesian_graph(state),
     )
     gax_output_group.add_button(
@@ -3076,6 +3192,7 @@ def build_app():
                 "Data",
                 "analysis.advanced.multiconformer.input.observations",
                 "analysis.advanced.multiconformer.input.validate",
+                "analysis.advanced.multiconformer.input.overlay",
             ),
             _fitting_ribbon_group(
                 "Results",
@@ -3131,6 +3248,36 @@ def build_app():
     cstab = ttk.Frame(plots_nb)
     plots_nb.add(cstab, text="Conformer Search", image=_icon(state, "search", TAB_ICON_SIZE), compound=tk.LEFT)
     state["conformer_tab"] = cstab
+    from ui.ensemble_tab import EnsembleTab
+    ensemble_tab = EnsembleTab(plots_nb, state)
+    plots_nb.add(ensemble_tab, text="Ensemble", image=_icon(state, "ensemble", TAB_ICON_SIZE), compound=tk.LEFT)
+    motion_group = context_page.add_group("Motions", layout="primary_row")
+    frames_group = context_page.add_group("Frames", layout="primary_row")
+    for group, key, label, short_label, icon, callback, available in (
+        (motion_group, "detect", "Detect motions", "Detect motions", "detect_motions", ensemble_tab.detect,
+         lambda: bool(state.get("atom_data")) and not ensemble_tab.job),
+        (motion_group, "generate", "Generate frames", "Generate frames", "generate_frames", ensemble_tab.generate,
+         lambda: bool(ensemble_tab.scans) and not ensemble_tab.job),
+        (frames_group, "multiconformer", "Use selected frames in Multi-Conformer", "Multi-Conformer…", "frames_to_fit",
+         ensemble_tab.use_in_multiconformer,
+         lambda: len(ensemble_tab.result.selection()) >= 2 and not ensemble_tab.job
+                 and not state.get("advfit_mc_running")),
+        (frames_group, "export", "Export selected XYZ…", "Export XYZ…", "save", ensemble_tab.export,
+         lambda: bool(ensemble_tab.result.selection()) and not ensemble_tab.job),
+    ):
+        command = command_registry.register(Command(f"analysis.ensemble.{key}", label, callback,
+            icon=icon, enabled=available, presentation="primary", ribbon_label=short_label))
+        ensemble_tab.commands.append(command)
+        button = group.add_button(command_model=command, icon_resolver=state["ribbon_icons"].resolve)
+        button.configure(style="Ensemble.Ribbon.Primary.TButton", width=0)
+    # Keep the single-line footprint while the standard primary style wraps the caption.
+    for column, button in enumerate(motion_group.buttons):
+        cell_width = button.winfo_reqwidth() + 2 * int(button.grid_info()["padx"])
+        motion_group.content.columnconfigure(column, minsize=max(
+            cell_width, motion_group.content.columnconfigure(column, "minsize")))
+        button.configure(style="Ribbon.Primary.TButton")
+    state["gax_rhombicity_context_groups"]["Ensemble"] = (motion_group, frames_group)
+    ensemble_tab.add_frame_control(table_status, main_table=True)
 
     # Candidate/search actions are presented by the contextual Ribbon. The
     # workspace keeps status, scientific parameters, results, and navigation.
@@ -3290,6 +3437,7 @@ def build_app():
             "Fitting": "Fitting",
             "Advanced Fitting": "Advanced Fitting",
             "Conformer Search": "Conformer Search",
+            "Ensemble": "Ensemble",
         },
     )
     state["analysis_ribbon_controller"] = ContextRibbonController(
@@ -3419,7 +3567,23 @@ def build_app():
     ToolTip(tensor_entry, dchi_ax_tooltip)
 
     plot_form = ControlPanelForm(plot_section, panel_metrics)
-    plot_form.heading("2D PCS contours")
+    plot_form.heading("2D PCS plot")
+    radius_entry, radius_label, _ = plot_form.numeric("Plot radius", unit="Å", width=8)
+    radius_entry.insert(0, "10")
+    state["plot_radius_entry"] = radius_entry
+    ToolTip(radius_label, "Outer radius of the 2D PCS plot.")
+
+    def apply_plot_radius(event=None):
+        try:
+            value = float(radius_entry.get())
+            if not np.isfinite(value) or value <= 0:
+                raise ValueError
+        except ValueError:
+            state["messagebox"].showwarning("2D PCS", "Enter a positive plot radius in Å.", parent=radius_entry)
+            return
+        _on_tree_select_update_pcs(state)
+    radius_entry.bind("<Return>", apply_plot_radius)
+    radius_entry.bind("<KP_Enter>", apply_plot_radius)
 
     range_controls = ttk.Frame(plot_form.frame, style="ControlPanel.Form.TFrame")
     range_controls.columnconfigure(0, weight=1)
@@ -3543,24 +3707,30 @@ def build_app():
     ToolTip(bond_tol_entry, tol_tooltip)
 
     plot_actions = plot_form.actions()
+    plot_actions.columnconfigure((0, 2), weight=1, uniform="plot_action")
+    plot_actions.columnconfigure(1, minsize=panel_metrics.action_gap)
+    # Balance the visible icon/text, including the icons' transparent margins.
+    action_padding = (2, 2, 6, 2)
     update_btn = ttk.Button(
         plot_actions,
         text="Update",
         image=_icon(state, "update", TOOLBAR_ICON_SIZE),
         compound=tk.LEFT,
+        padding=action_padding,
         style="ControlPanel.Action.TButton",
         command=lambda: commit_parameter_update(state),
     )
-    update_btn.pack(side=tk.LEFT, padx=(0, panel_metrics.action_gap))
+    update_btn.grid(row=0, column=0, sticky="ew")
     reset_btn = ttk.Button(
         plot_actions,
         text="Reset",
         image=_icon(state, "reset", TOOLBAR_ICON_SIZE),
         compound=tk.LEFT,
+        padding=action_padding,
         style="ControlPanel.Danger.TButton",
         command=lambda: reset_values(state),
     )
-    reset_btn.pack(side=tk.LEFT)
+    reset_btn.grid(row=0, column=2, sticky="ew")
     ToolTip(
         update_btn,
         "Update the PCS values, table, and plots using the current settings."
@@ -5553,11 +5723,12 @@ def on_save_table_any(state):
 
     # rh_tree는 없을 수도 있음 (Rhombicity 탭을 아직 생성 안 했거나)
     rh_tree = state.get("rh_tree", None)
+    context = state.get("ensemble_table_export", dict)()
 
     if ext == ".xlsx":
         try:
             from logic.export_utils import export_tables_to_excel
-            export_tables_to_excel(state['tree'], fd, rh_tree=rh_tree)
+            export_tables_to_excel(state['tree'], fd, rh_tree=rh_tree, context=context)
         except ModuleNotFoundError as e:
             if "openpyxl" in str(e):
                 state['messagebox'].showerror(
@@ -5572,7 +5743,7 @@ def on_save_table_any(state):
     elif ext == ".csv":
         # CSV는 파일 2개로 저장: *_table.csv (+ 있으면 *_rhombicity.csv)
         from logic.export_utils import export_tables_to_csv
-        table_path, rh_path = export_tables_to_csv(state['tree'], fd, rh_tree=rh_tree)
+        table_path, rh_path = export_tables_to_csv(state['tree'], fd, rh_tree=rh_tree, context=context)
 
         if rh_path:
             state['messagebox'].showinfo("Export", f"Saved CSV tables:\n{table_path}\n{rh_path}")
@@ -5583,7 +5754,7 @@ def on_save_table_any(state):
         fd_x = base + ".xlsx"
         try:
             from logic.export_utils import export_tables_to_excel
-            export_tables_to_excel(state['tree'], fd_x, rh_tree=rh_tree)
+            export_tables_to_excel(state['tree'], fd_x, rh_tree=rh_tree, context=context)
         except ModuleNotFoundError as e:
             if "openpyxl" in str(e):
                 state['messagebox'].showerror(
@@ -5703,62 +5874,7 @@ def recompute_plot_inputs(state):
     polar_data, rotated_coords = filter_atoms(state)
     return pcs_values, theta_values, tensor, polar_data, rotated_coords
 
-def update_graph(state):
-    tensor = state['tensor_entry'].get()
-    tensor = float(tensor) if tensor else 1.0
-    pcs_min = float(state['pcs_min_entry'].get())
-    pcs_max = float(state['pcs_max_entry'].get())
-    pcs_interval = float(state['pcs_interval_entry'].get())
-    if not np.all(np.isfinite((pcs_min, pcs_max, pcs_interval))):
-        raise ValueError("PCS range and interval must be finite numbers.")
-    if pcs_interval <= 0:
-        raise ValueError("PCS interval must be greater than 0.")
-    pcs_values = np.arange(pcs_min, pcs_max + pcs_interval, pcs_interval)
-    # Reject invalid display inputs before committing the pending tensor edit.
-    _sync_legacy_pcs_tensor(state, source="legacy:update_graph")
-    refresh_tensor_label = state.get("refresh_tensor_state_label")
-    if callable(refresh_tensor_label):
-        refresh_tensor_label()
-    state['pcs_values'] = pcs_values
-
-    if state.get('atom_data'):
-        polar_data, rotated_coords = filter_atoms(state)
-        update_table(state, polar_data, rotated_coords, tensor, state['delta_exp_values'])
-        try:
-            state['root']._stripe_treeview(state['tree'])
-        except Exception:
-            pass
-    else:
-        polar_data = None
-        rotated_coords = None
-
-    theta_values = state.get('theta_values')
-    if theta_values is None:
-        theta_values = np.linspace(0, 2*np.pi, 500)
-    state['theta_values'] = theta_values
-
-    plot_graph(state, pcs_values, theta_values, tensor, polar_data=polar_data, rotated_coords=rotated_coords)
-    plot_cartesian_graph(state)
-    update_molar_value(state, tensor)
-    try:
-        refresh_susceptibility = state.get("refresh_susceptibility_display")
-        if callable(refresh_susceptibility):
-            refresh_susceptibility(capture=True)
-    except Exception:
-        pass
-    try:
-        if state.get("chi_auto_calc_var") and state["chi_auto_calc_var"].get():
-            if "maybe_calc_chi" in state:
-                state["root"].after(0, lambda: state["maybe_calc_chi"](None))
-    except Exception as e:
-        print("auto-calc failed:", e)
-
-    if 'fit_proton_list' in state:
-        try:
-            populate_fitting_controls(state)
-        except Exception:
-            pass
-
+def _refresh_structure_windows(state):
     # projection window
     try:
         win = state.get("projection_popup")
@@ -5794,11 +5910,110 @@ def update_graph(state):
     except Exception as exc:
         state["_pcs_pyvista_refresh_error"] = exc
 
+
+def update_graph(state):
+    state.pop("_completed_rotation", None)
+    tensor = state['tensor_entry'].get()
+    tensor = float(tensor) if tensor else 1.0
+    pcs_min = float(state['pcs_min_entry'].get())
+    pcs_max = float(state['pcs_max_entry'].get())
+    pcs_interval = float(state['pcs_interval_entry'].get())
+    if not np.all(np.isfinite((pcs_min, pcs_max, pcs_interval))):
+        raise ValueError("PCS range and interval must be finite numbers.")
+    if pcs_interval <= 0:
+        raise ValueError("PCS interval must be greater than 0.")
+    pcs_values = np.arange(pcs_min, pcs_max + pcs_interval, pcs_interval)
+    # Reject invalid display inputs before committing the pending tensor edit.
+    state["tensor"] = tensor
+    _sync_legacy_pcs_tensor(state, source="legacy:update_graph")
+    refresh_tensor_label = state.get("refresh_tensor_state_label")
+    if callable(refresh_tensor_label):
+        refresh_tensor_label()
+    state['pcs_values'] = pcs_values
+
+    if state.get('atom_data'):
+        polar_data, rotated_coords = filter_atoms(state)
+        update_table(state, polar_data, rotated_coords, tensor, state['delta_exp_values'])
+        if "_rotation_preview" in state:
+            tree = state["tree"]
+            rows = tree.selection()
+            context = state.get("selection_context")
+            if rows and context and tuple(int(tree.item(row, "values")[0]) for row in rows) == context.ref_ids:
+                # Selection restoration queues Tk events even when the Ref is unchanged.
+                marker = (tree, rows)
+                state["_rotation_rendered_selection"] = marker
+                def expire():
+                    if state.get("_rotation_rendered_selection") is marker:
+                        state.pop("_rotation_rendered_selection", None)
+                tree.after(0, expire)
+        try:
+            state['root']._stripe_treeview(state['tree'])
+        except Exception:
+            pass
+    else:
+        polar_data = None
+        rotated_coords = None
+
+    theta_values = state.get('theta_values')
+    if theta_values is None:
+        theta_values = np.linspace(0, 2*np.pi, 500)
+    state['theta_values'] = theta_values
+
+    plot_graph(state, pcs_values, theta_values, tensor, polar_data=polar_data, rotated_coords=rotated_coords)
+    if not state.get("_rotation_preview") or state["cartesian_canvas"].get_tk_widget().winfo_ismapped():
+        plot_cartesian_graph(state)
+    if state.get("_rotation_preview"):
+        refresh_rhombicity = state.get("rh_refresh_table")
+        if refresh_rhombicity and state.get("atom_data"):
+            refresh_rhombicity()
+        _refresh_structure_windows(state)
+        return
+    _finish_graph_update(state, tensor)
+
+
+def _finish_graph_update(state, tensor, *, views_current=False):
+    update_molar_value(state, tensor)
+    refresh_md_tensor = state.get("refresh_md_tensor")
+    if refresh_md_tensor:
+        refresh_md_tensor()
+    refresh_sensitivity = state.get("refresh_motion_sensitivity")
+    if refresh_sensitivity:
+        refresh_sensitivity()
+    try:
+        refresh_susceptibility = state.get("refresh_susceptibility_display")
+        if callable(refresh_susceptibility):
+            refresh_susceptibility(capture=True)
+    except Exception:
+        pass
+    try:
+        if state.get("chi_auto_calc_var") and state["chi_auto_calc_var"].get():
+            if "maybe_calc_chi" in state:
+                state["root"].after(0, lambda: state["maybe_calc_chi"](None))
+    except Exception as e:
+        print("auto-calc failed:", e)
+
+    if 'fit_proton_list' in state:
+        try:
+            populate_fitting_controls(state)
+        except Exception:
+            pass
+
+    sync_scope = state.get("sync_atom_display")
+    if sync_scope:
+        sync_scope()
+
+    if not views_current:
+        _refresh_structure_windows(state)
+
+    refresh_preview = state.get("refresh_ensemble_preview")
+    if refresh_preview and state.get("ensemble_frame_var").get() != "Source":
+        refresh_preview()
+
     # Rhombicity remains the authoritative side-by-side axial/full diagnostic.
     # Main pcs_by_id and NMR use the explicit active prediction-model policy.
     try:
         refresh_rhombicity = state.get("rh_refresh_table")
-        if callable(refresh_rhombicity) and state.get("atom_data"):
+        if not views_current and callable(refresh_rhombicity) and state.get("atom_data"):
             refresh_rhombicity()
     except Exception:
         pass
@@ -5902,17 +6117,59 @@ def reset_values(state, *, record_history=True):
 
 @parameter_edit("Rotate structure")
 def on_angle_slider(state, axis, value):
-    if axis == 'x':
-        state['angle_x_entry'].delete(0, tk.END)
-        state['angle_x_entry'].insert(0, f"{float(value):.1f}")
-    elif axis == 'y':
-        state['angle_y_entry'].delete(0, tk.END)
-        state['angle_y_entry'].insert(0, f"{float(value):.1f}")
-    elif axis == 'z':
-        if 'angle_z_entry' in state:
-            state['angle_z_entry'].delete(0, tk.END)
-            state['angle_z_entry'].insert(0, f"{float(value):.1f}")
-    update_graph(state)
+    entry = state.get(f"angle_{axis}_entry")
+    if entry is not None:
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{float(value):.1f}")
+    gesture = state.get("_parameter_gesture")
+    if not gesture:
+        _refresh_rotation(state)
+        return
+    slider = gesture[3]
+    def current_angles():
+        return tuple(state[f"angle_{name}_var"].get() for name in "xyz")
+
+    def render_latest():
+        angles = current_angles()
+        completed = state.get("_completed_rotation")
+        if completed and completed[0] is gesture and completed[1] == angles:
+            return completed[2]
+        cartesian_visible = state["cartesian_canvas"].get_tk_widget().winfo_ismapped()
+        _refresh_rotation(state, preview=True)
+        state["_completed_rotation"] = (gesture, angles, cartesian_visible)
+        return cartesian_visible
+
+    def preview():
+        slider._rotation_timer = None
+        if state.get("_parameter_gesture") is gesture:
+            render_latest()
+
+    if getattr(slider, "_rotation_timer", None) is None:
+        slider._rotation_timer = state["root"].after(16, preview)
+
+    def finish():
+        if slider._rotation_timer is not None:
+            state["root"].after_cancel(slider._rotation_timer)
+            slider._rotation_timer = None
+        try:
+            if not render_latest():
+                plot_cartesian_graph(state)
+            _finish_graph_update(state, state["tensor"], views_current=True)
+        finally:
+            state.pop("_completed_rotation", None)
+
+    slider._finish_rotation = finish
+
+
+def _refresh_rotation(state, *, preview=False):
+    state["_rotation_preview"] = preview
+    state["_rotation_data"] = {}
+    try:
+        update_graph(state)
+    finally:
+        state.pop("_rotation_preview", None)
+        state.pop("_rotation_data", None)
+
 
 @parameter_edit("Edit structure orientation")
 def on_angle_entry_commit(state, axis):
@@ -6217,10 +6474,32 @@ def _clear_recent_files(state):
         pass
     rebuild_recent_files_menu(state)
 
-def _load_xyz_from_path(state, path: str):
+@lru_cache(maxsize=8)
+def _source_index(path, signature):
+    # The signature keys the cache. Frame readers also validate it on disk.
+    return index_structure_frames(path)
+
+
+def _current_source_index(path):
+    path = Path(path).absolute()
+    info = path.stat()
+    return _source_index(path, (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
+
+
+def _can_reopen_geometry(state):
+    if not state.get("structure_frame_number") or not state.get("current_structure_path"):
+        return False
+    try:
+        return len(_current_source_index(state["current_structure_path"]).frames) > 1
+    except (OSError, ValueError):
+        return False
+
+
+def _load_xyz_from_path(state, path: str, *, initial_frame=None):
     """Accept a detached structure/centre before replacing the active document."""
     if not path:
         return False
+    from logic.xdatcar import XdatcarIndex
     from logic.pcs_document import active_document_id, suspend_document_tracking
     from logic.document_edit_history import begin_edit, finish_edit, install
     from logic.structure_edits import REPLACEMENT_KEYS, replacement_values, validate_structure_atoms
@@ -6235,7 +6514,30 @@ def _load_xyz_from_path(state, path: str):
         check = state.get("check_edit_history_pending_inputs")
         if callable(check):
             check()
-        atom_data = validate_structure_atoms(load_structure(path))
+        index = _current_source_index(path)
+        if initial_frame is not None and len(index.frames) < 2:
+            raise ValueError("The current source no longer contains multiple geometries.")
+        if index.issue and not index.frames:
+            raise ValueError(index.issue)
+        frame_number = None
+        if len(index.frames) > 1 or index.issue or isinstance(index, XdatcarIndex):
+            has_shifts = any(state.get(key) for key in (
+                "delta_exp_values", "delta_obs_values", "delta_dia_values", "experimental_pcs_observations"))
+            frame_number = choose_geometry(state["root"], index, has_shifts=has_shifts,
+                                           initial_frame=initial_frame)
+            if frame_number is None or active_document_id(state) != source_document:
+                return False
+        imported = None
+        if isinstance(frame_number, EnsembleLoad):
+            from logic.ensemble_view import read_ensemble_frames
+            imported = read_ensemble_frames(index, frame_number.numbers)
+            frame_number = frame_number.active
+        if isinstance(frame_number, tuple):
+            workspace = state["mc_workspace"]
+            workspace.add_frames(index, frame_number)
+            workspace.show_inputs()
+            return True
+        atom_data = validate_structure_atoms(index.read_frame(frame_number or 1) if index.frames else [])
     except (OSError, ValueError, TypeError) as exc:
         state["messagebox"].showerror("Load structure", str(exc))
         return False
@@ -6248,6 +6550,10 @@ def _load_xyz_from_path(state, path: str):
         return False
     try:
         values = replacement_values(atom_data, target_atom, path)
+        if isinstance(index, XdatcarIndex):
+            values["structure_cell"] = index.cell.tolist()
+        if frame_number is not None:
+            values["structure_frame_number"] = frame_number
         # FocusOut during the modal prompt can confirm an input; recheck any
         # remaining edits before taking the actual before-snapshot.
         if callable(check):
@@ -6270,7 +6576,10 @@ def _load_xyz_from_path(state, path: str):
     except Exception as exc:
         errors.append(str(exc))
     finally:
-        finish_edit(state, token, f"Load structure · {Path(path).name}",
+        label = f"Load structure · {Path(path).name}"
+        if frame_number is not None:
+            label += f" · #{frame_number}"
+        finish_edit(state, token, label,
                     controls_before=controls_before, controls_after=controls_after)
     # Reuse the restore presenter for plots, readiness, NMR and bound views.
     # A zero-step history move is not appropriate; refresh the accepted state
@@ -6296,6 +6605,9 @@ def _load_xyz_from_path(state, path: str):
     refresh_follow_active_surfaces(state, include_legacy=False)
     if errors:
         state["messagebox"].showwarning("Load structure", "Structure accepted with refresh warnings:\n" + "\n".join(errors))
+    accept_ensemble = state.get("import_ensemble_frames")
+    if accept_ensemble:
+        accept_ensemble(index, imported, frame_number)
     add_recent_file(state, path)
     rebuild_recent_files_menu(state)
     if state.get("app_settings", {}).get("auto_open_3d_on_load", True):
@@ -6309,7 +6621,8 @@ def _load_xyz_from_path(state, path: str):
 
 def load_xyz_file(state):
     path = state['filedialog'].askopenfilename(filetypes=[
-        ("Structure files", "*.xyz *.out *.log"),
+        ("Structure files", "*.xyz *.out *.log XDATCAR XDATCAR.* *.xdatcar"),
+        ("VASP trajectory", "XDATCAR XDATCAR.* *.xdatcar"),
         ("XYZ", "*.xyz"),
         ("ORCA output", "*.out *.log"),
         ("All files", "*.*"),
@@ -6610,6 +6923,15 @@ def create_checklist(state):
     populate_fitting_controls(state)
 
 def filter_atoms(state):
+    cache = state.get("_rotation_data")
+    if cache is None:
+        return _filter_atoms(state)
+    if "polar" not in cache:
+        cache["polar"] = _filter_atoms(state)
+    return cache["polar"]
+
+
+def _filter_atoms(state):
     # Use effective coords for 2D/table, keep raw for 3D separately. Visibility
     # is resolved by authoritative Ref ID; filtering never renumbers atoms.
     atom_data = state.get("atom_data_eff") or state.get("atom_data") or []

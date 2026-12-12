@@ -323,7 +323,8 @@ def _add_atoms(
     elements: list[str],
     ref_ids: list[int],
     show_hydrogens: bool = True,
-) -> None:
+) -> list:
+    actors = []
     for xyz, _lbl, el, rid in zip(coords, labels, elements, ref_ids):
         if not show_hydrogens and _is_hydrogen(el):
             continue
@@ -331,7 +332,9 @@ def _add_atoms(
         color = CPK_COLORS.get(el, CPK_COLORS["default"])
 
         sphere = pv.Sphere(radius=radius, center=xyz, theta_resolution=28, phi_resolution=28)
-        plotter.add_mesh(sphere, color=color, smooth_shading=True, specular=0.25, ambient=0.18)
+        actor = plotter.add_mesh(sphere, color=color, smooth_shading=True, specular=0.25, ambient=0.18)
+        actors.append((actor, rid))
+    return actors
 
 
 def _add_labels(
@@ -430,10 +433,22 @@ def _populate_pcs_scene(
     annotation_scale: float = 1.0,
 ) -> None:
     """Clear the plotter and rebuild the full PCS scene."""
+    from ui.pcs_field_atoms import add_field_layers, detach_field_atoms
+    if state.get("pyvista_field_plotter") is plotter:
+        detach_field_atoms(state)
     data = _get_3d_view_data(state)
+    layers = state.get("ensemble_overlay_data", lambda: [])()
+    if data is None and layers:
+        data = next((frame for frame in layers if frame["ref_ids"]), None)
     plotter.clear()
     plotter.set_background(background)
-    if not data:
+    field_data, field_layers = data, layers
+    if state.get("atom_display_mode", "Full frame") != "Full frame":
+        field_state = dict(state, atom_display_mode="Full frame",
+                           ensemble_frame_data=state.get("ensemble_unscoped_frame", lambda: None))
+        field_data = _get_3d_view_data(field_state)
+        field_layers = state.get("ensemble_unscoped_layers", lambda: [])()
+    if not field_data and not field_layers:
         try:
             plotter.add_text("No structure loaded.", position="upper_left")
             plotter.add_axes()
@@ -441,6 +456,8 @@ def _populate_pcs_scene(
             pass
         return
 
+    if not data:
+        data = dict(coords=np.empty((0, 3)), labels=[], elements=[], ref_ids=[])
     coords   = np.asarray(data["coords"],   dtype=float)
     labels   = list(data["labels"])
     elements = list(data["elements"])
@@ -457,14 +474,15 @@ def _populate_pcs_scene(
 
     contour_levels = tuple(float(ls["ppm"]) for ls in level_styles)
 
+    field_coords = np.concatenate([f["coords"] for f in field_layers]) if field_layers else field_data["coords"]
     if padding is None:
         padding = _estimate_auto_padding(
-            coords, dchi_ax, dchi_rh, contour_levels,
+            field_coords, dchi_ax, dchi_rh, contour_levels,
             min_padding=10.0, max_padding=30.0, safety=2.0,
         )
 
     grid, _pcs = _build_pcs_grid(
-        coords, dchi_ax, dchi_rh,
+        field_coords, dchi_ax, dchi_rh,
         spacing=spacing,
         padding=padding,
         r_mask_min=r_mask_min,
@@ -526,8 +544,8 @@ def _populate_pcs_scene(
             tolerance=bond_tolerance,
             radius=bond_radius,
         )
-    if show_atoms:
-        _add_atoms(plotter, coords, labels, elements, ref_ids, show_hydrogens=show_hydrogens)
+    actors = _add_atoms(plotter, coords, labels, elements, ref_ids, show_hydrogens=show_hydrogens) if show_atoms else []
+    add_field_layers(plotter, state, data, layers, actors, show_atoms, show_hydrogens, show_bonds)
     if show_labels:
         _add_labels(
             plotter, coords, labels, elements, ref_ids, state=state,
@@ -568,8 +586,9 @@ def refresh_pcs_viewer(state: dict, **kwargs) -> None:
 
     refresh_document_integration_titles(state)
     try:
+        # Tk owns the native message loop. A nested VTK event pump can dispatch
+        # Tk callbacks while a frame change is still rebuilding the scene.
         plotter.render()
-        plotter.update()
     except Exception:  # noqa: BLE001
         pass
 
@@ -606,7 +625,10 @@ def open_pcs_viewer(state: dict, **kwargs) -> None:
 
     try:
         def _on_viewer_closed(*_args):
-            state["pyvista_field_plotter"] = None
+            if state.get("pyvista_field_plotter") is plotter:
+                from ui.pcs_field_atoms import detach_field_atoms
+                detach_field_atoms(state)
+                state["pyvista_field_plotter"] = None
         plotter.iren.add_observer("ExitEvent", _on_viewer_closed)
     except Exception:  # noqa: BLE001
         pass
@@ -626,6 +648,8 @@ def close_pcs_viewer(state: dict) -> None:
     plotter = state.get("pyvista_field_plotter")
     if plotter is None:
         return
+    from ui.pcs_field_atoms import detach_field_atoms
+    detach_field_atoms(state)
     try:
         plotter.iren.terminate_app()
     except Exception:  # noqa: BLE001

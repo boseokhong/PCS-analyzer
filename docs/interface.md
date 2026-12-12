@@ -165,11 +165,23 @@ or drag the collapsed boundary to restore it.
 |---|---|
 | **Tensor** | **Δχ_ax** in **×10⁻³² m³**, tensor status, **Details…** (Rhombicity Table, or ORCA source details after [tensor transfer](pcs-workbench/tensor-transfer.md)), and **Prediction model**. |
 | **Orientation** | **Structure** X/Y controls (Z is in Rhombicity Table) or **Tensor Euler (ZYZ)** angles: two representations of the molecular-to-tensor orientation. |
-| **Plot & display** | **PCS range** and **Interval** in ppm, **Half / Quarter (0–90°)**, atom radii/scale, visual bonds, **Update**, and **Reset**. |
+| **Plot & display** | **Plot radius** in Å, **PCS range** and **Interval** in ppm, **Half / Quarter (0–90°)**, atom radii/scale, visual bonds, **Update**, and **Reset**. |
 | **Symmetry averaging** | Current averaging status and **Options...** for local and rotational averaging. |
 | **Element visibility** | **Elements** and **Ligands** filters, including all/none actions. These affect the visible table and current analysis, not just appearance. |
 | **Susceptibility details** | Molar susceptibility input, auto-calculation, and derived tensor components with display-unit selection. |
 | **Quick tools** | User-selected viewer, workbench, and module launchers. |
+
+**Plot radius** sets the outer radius of the 2D PCS polar plot in Å. The default is
+10 Å for both Half and Quarter. Enter a positive value and press Enter or Update.
+
+For a trajectory frame or a loaded or generated ensemble, use **Trajectory atoms** in the 2D PCS, 3D Structure or Projection toolbar to change the
+document's displayed atoms across these views. **Full frame** respects the existing
+element and ligand filters. **Use selected table atoms** captures the Ref IDs
+currently selected in the main table. For a single structure the button is hidden unless a saved filter is active. **Around metal center…** takes a radius in Å.
+For XDATCAR, distances use the nearest periodic image relative to the center.
+The 3D PCS field applies the scope to the molecular overlay. Its field grid,
+analysis tables, fitting data, Chemical Map and trajectory density keep their
+own inputs.
 
 **Reset layout** restores the section order, expansion state, and default
 pinned tools. It is distinct from **Plot & display → Reset**, which resets
@@ -220,3 +232,40 @@ No shortcut is assigned to fitting execution or Reset.
 
 Continue with [Quick Start](quick-start.md) for a first analysis and
 save/reopen workflow.
+
+
+## Ensemble structure generation
+
+Open **Ensemble → Detect motions** after loading a structure with a metal center.
+The Ensemble contextual ribbon contains Detect motions, Generate structures and
+Export selected XYZ. Detect motions asks for confirmation before replacing existing Results.
+Expand a ligand and select a motion to preview its directed axis and moving group.
+Rotation offset changes the preview. Check **Use** to add the motion to a scan.
+Set **Start**, **End** and **Step** in degrees, then choose **Apply range**.
+The number beside each checkmark gives the rotation order. Each axis is evaluated
+after the preceding rotations. **Generate structures** lists each angle combination
+and its count of worsened short contacts relative to the source. Select result rows
+and use **Export selected XYZ** to write them in scan order to one multi-frame file.
+
+Selecting a single result shows its generated geometry in **2D PCS Plot**,
+**G_ax vs PCS**, and **3D Structure**. Use **Ensemble frame** on the main window
+or a structure plot to browse the scan. **Source** restores the document geometry.
+The plots share atom selection by Ref. The Cartesian plot pairs each visible
+generated atom’s recalculated G_ax with its assigned experimental shift.
+The main PCS and Rhombicity tables follow **Table frame**. **Mean of selected
+frames** uses equal frame weights for geometry factors and predictions and
+leaves representative coordinate and angle cells empty. In the main table, Mean PCS is followed by the minimum, maximum, their frame numbers and the PCS range (ppm). A partial tie such as `#1 (of 3)` includes the displayed frame in its count. Hover over the frame cell for the full list. `All` means every selected frame shares that extreme. The selection count appears beside the mean checkbox. In the Rhombicity Table, mean mode replaces the coordinate columns with the axial and axial-plus-rhombic PCS ranges. Hover over either range to see its minimum and maximum PCS and the corresponding ensemble frames. Symmetry-equivalent
+groups use member factors evaluated in each frame. Generated frames are temporary;
+export the XYZ to retain the scan.
+
+Ctrl-click or Shift-click two or more Results rows to overlay those frames in
+the linked plots. A swatch beside each frame number in Results shows its overlay color. The ten colors repeat in frame order. Picking an atom highlights
+its Ref in every visible frame. The active table frame supplies the cloud reference skeleton and is emphasized
+in the polar overlay. Other frames show where the same
+experimental assignments fall as geometry changes. Choose one row or a frame
+from the selector to return to a single geometry.
+
+**Projection** shows the generated atom directions on the existing fixed-radius
+PCS field in either projection mode. **3D PCS Plot** draws the selected
+structures in a shared tensor field and preserves the camera on frame changes.
+Click an atom in either view to select its Ref across the open views.

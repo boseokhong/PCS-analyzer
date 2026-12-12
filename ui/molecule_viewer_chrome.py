@@ -183,6 +183,9 @@ class ViewerChrome:
         self.options_action.setEnabled(values is not None)
         if values is not None:
             self.window.setFont(self.gui.QFont(*values["ui_font"]))
+            button_height = self.controls.color.sizeHint().height()
+            self.controls.labels.setFixedHeight(button_height)
+            self.controls.scope.setFixedHeight(button_height)
             size = sidebar_width(self.window.fontMetrics())
             self.dock.setFixedWidth(size)
             self.tabs.tabBar().setFixedWidth(size - 2)

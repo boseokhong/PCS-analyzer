@@ -183,8 +183,17 @@ def calculate_bonds(atom_coords, atom_elements, bond_scale=1.05):
         bond_scale = 1.05
 
     bonds = []
-    distances = squareform(pdist(atom_coords))
     elements = [_radius_key(el) for el in atom_elements]
+    if len(elements) > 300:
+        from scipy.spatial import cKDTree
+        radii = np.array([covalent_radii.get(el, 0.0) for el in elements])
+        pairs = cKDTree(atom_coords).query_pairs(2 * radii.max() * bond_scale, output_type="ndarray")
+        for i, j in pairs:
+            limit = (radii[i] + radii[j]) * bond_scale
+            if limit > 0 and np.linalg.norm(atom_coords[i] - atom_coords[j]) <= limit:
+                bonds.append((int(i), int(j)))
+        return sorted(bonds)
+    distances = squareform(pdist(atom_coords))
 
     for i in range(len(atom_coords)):
         for j in range(i + 1, len(atom_coords)):
@@ -246,10 +255,16 @@ def _apply_fit_override_to_raw_coords(state, abs_coords, ref_ids, metal):
 
 def _get_3d_view_data(state):
     """Adapt document/Tk values to the shared, UI-independent coordinate path."""
+    frame = state.get("ensemble_frame_data", lambda: None)()
+    if frame is not None:
+        return frame if frame["ref_ids"] else None
     atom_data, raw_ref_ids = _get_3d_structure(state)
     if not atom_data:
         return None
+    from logic.atom_display import scoped_atoms
     visible_ids = visible_ref_id_set(state, atom_data=atom_data, ref_ids=raw_ref_ids)
+    atom_data, allowed = scoped_atoms(state, atom_data, raw_ref_ids)
+    visible_ids.intersection_update(allowed)
     angles = tuple(
         float(state[key].get()) if key in state else 0.0
         for key in ("angle_x_var", "angle_y_var", "angle_z_var")
@@ -263,10 +278,11 @@ def _get_3d_view_data(state):
     moving_refs = set()
     if keep_reference and raw:
         raw_ids = list(state.get("atom_ids_raw") or range(1, len(raw) + 1))
+        raw, allowed_raw = scoped_atoms(state, raw, raw_ids)
         if len(raw_ids) == len(raw):
             for group in state.get("torsion_avg_groups", []) or []:
                 if bool(group.get("enabled", True)):
-                    moving_refs.update(int(r) for r in group.get("rotating_atoms", ()))
+                    moving_refs.update(int(r) for r in group.get("rotating_atoms", ()) if r in allowed_raw)
     return prepare_molecule_view_data(
         atom_data, raw_ref_ids,
         metal=(state["x0"], state["y0"], state["z0"]), angles=angles,
@@ -377,6 +393,11 @@ def _draw_3d_plot(state):
     if fig is None or canvas is None:
         return
 
+    if state.get("_rotation_preview"):
+        refresh = getattr(fig, "_rotate_structure", None)
+        if refresh and refresh():
+            return
+    fig._rotate_structure = None
     from logic.pcs_document import active_document_id
     from ui.document_integrations import active_document_title
 
@@ -420,6 +441,16 @@ def _draw_3d_plot(state):
     data = _get_3d_view_data(state)
     if data is None:
         ax = fig.add_subplot(111, projection="3d")
+        from ui.ensemble_overlay_plot import draw_overlay
+        pick_overlay = draw_overlay(state, ax, "3d")
+        if pick_overlay:
+            old_cid = state.get("plot3d_click_cid")
+            if old_cid is not None:
+                fig.canvas.mpl_disconnect(old_cid)
+            state["plot3d_click_cid"] = fig.canvas.mpl_connect("button_press_event", pick_overlay)
+            set_axes_equal(ax)
+            canvas.draw_idle()
+            return
         message = ("No structure loaded.\nLoad a structure in PCS Analyzer to display it here."
                    if not _get_3d_structure(state)[0] else
                    "No visible atoms.\nCheck the element filters in PCS Analyzer.")
@@ -430,6 +461,8 @@ def _draw_3d_plot(state):
         canvas.draw_idle()
         return
 
+    if "number" in data:
+        win.title(active_document_title(state, f"3D Structure · Ensemble frame {data['number']}"))
     labels = data["labels"]
     coords = data["coords"]
     ref_ids = data["ref_ids"]
@@ -438,7 +471,8 @@ def _draw_3d_plot(state):
     ax = fig.add_subplot(111, projection="3d")
 
     # PCS_PATCH_TORSIONAL_ENSEMBLE_PHASE4
-    ref_coords_overlay = data.get("reference_coords")
+    overlay_active = state.get("ensemble_overlay_active", lambda: False)()
+    ref_coords_overlay = None if overlay_active else data.get("reference_coords")
     ref_labels_overlay = data.get("reference_labels") or []
     if ref_coords_overlay is not None and len(ref_coords_overlay):
         for lbl, coord in zip(ref_labels_overlay, ref_coords_overlay):
@@ -453,7 +487,8 @@ def _draw_3d_plot(state):
                 marker="o",
             )
 
-    colors, sizes, norm, cmap = _build_atom_colors_and_sizes(state, labels, ref_ids)
+    color_state = dict(state, pcs_by_id=data["pcs"]) if "pcs" in data else state
+    colors, sizes, norm, cmap = _build_atom_colors_and_sizes(color_state, labels, ref_ids)
 
     torsion_var = state.get("torsion_avg_enabled_var")
     torsion_enabled = bool(torsion_var.get()) if torsion_var is not None else False
@@ -464,9 +499,10 @@ def _draw_3d_plot(state):
                 torsion_avg_ref_ids.update(int(r) for r in group.get("rotating_atoms", ()))
 
     bond_scale = _get_3d_bond_scale(state)
-    bonds = calculate_bonds(coords, elements, bond_scale=bond_scale)
+    bonds = [] if overlay_active else calculate_bonds(coords, elements, bond_scale=bond_scale)
+    bond_lines = []
     for i, j in bonds:
-        ax.plot(
+        line, = ax.plot(
             [coords[i, 0], coords[j, 0]],
             [coords[i, 1], coords[j, 1]],
             [coords[i, 2], coords[j, 2]],
@@ -475,12 +511,18 @@ def _draw_3d_plot(state):
             alpha=0.9,
         )
 
+        bond_lines.append(line)
+
     pick_pairs = []
 
     show_labels = _get_show_labels(state)
     selected_ref = ensure_selection_hub(state).context.primary_ref_id
 
     for label, (x, y, z), rid, color, size in zip(labels, coords, ref_ids, colors, sizes):
+        if overlay_active:
+            if show_labels:
+                ax.text(x, y, z, str(label), fontsize=plot_label, fontfamily=plot_font_family)
+            continue
         is_avg = rid in torsion_avg_ref_ids
         is_selected = selected_ref is not None and rid == selected_ref
 
@@ -605,7 +647,52 @@ def _draw_3d_plot(state):
             pass
         state["plot3d_click_cid"] = None
 
+    from ui.ensemble_overlay_plot import draw_overlay
+    pick_overlay = draw_overlay(state, ax, "3d")
+    atoms_batch = sticks = None
+    def rotate():
+        nonlocal atoms_batch, sticks
+        if show_labels or color_mode == "PCS" or ref_visible or avg_visible:
+            return False
+        current = _get_3d_view_data(state)
+        if current is None or tuple(current["ref_ids"]) != tuple(ref_ids):
+            return False
+        xyz = np.asarray(current["coords"])
+        if bonds:
+            if sticks is None:
+                from mpl_toolkits.mplot3d.art3d import Line3DCollection
+                sticks = Line3DCollection(xyz[bonds], colors="gray", linewidths=2, alpha=.9)
+                ax.add_collection3d(sticks)
+                for line in bond_lines:
+                    line.set_visible(False)
+            sticks.set_segments(xyz[bonds])
+        if pick_pairs:
+            if atoms_batch is None:
+                atoms_batch = ax.scatter(*xyz.T, s=[pt.get_sizes()[0] for pt, _ in pick_pairs],
+                                         c=colors, alpha=.9,
+                                         edgecolors=["yellow" if rid == selected_ref else "white" for _, rid in pick_pairs],
+                                         linewidths=[1.5 if rid == selected_ref else .5 for _, rid in pick_pairs])
+                for pt, _ in pick_pairs:
+                    pt.set_visible(False)
+            atoms_batch._offsets3d = tuple(xyz.T)
+        if pick_overlay and not pick_overlay.rotate():
+            return False
+        canvas.draw_idle()
+        return True
+    fig._rotate_structure = rotate
+
     def _on_click(event):
+        if pick_overlay and pick_overlay(event):
+            return
+        if atoms_batch is not None:
+            if event.inaxes is ax and event.button == 1:
+                x, y, _ = proj3d.proj_transform(*atoms_batch._offsets3d, ax.get_proj())
+                pixels = ax.transData.transform(np.column_stack((x, y)))
+                distances = np.linalg.norm(pixels - (event.x, event.y), axis=1)
+                index = int(np.argmin(distances))
+                if distances[index] <= 7:
+                    publish_ref_selection(state, [ref_ids[index]], source="3d_structure")
+            return
         for artist, rid in pick_pairs:
             contains, _ = artist.contains(event)
             if contains:
@@ -789,6 +876,10 @@ def open_matplotlib_3d_window(state):
     control = ttk.Frame(outer)
     control.pack(fill=tk.X, padx=8, pady=8)
 
+    from ui.atom_display import add_scope_button
+    add_scope_button(control, state)
+    if "add_ensemble_frame_control" in state:
+        state["add_ensemble_frame_control"](control)
     ttk.Label(control, text="Color mode:").pack(side=tk.LEFT)
 
     color_mode_var = tk.StringVar(value=_get_color_mode(state))
