@@ -740,6 +740,9 @@ def _on_tree_select_update_pcs(state):
 
 # integrated helper
 def _on_tree_select_update_views(state):
+    tree = state["tree"]
+    if state.get("_rotation_rendered_selection") == (tree, tree.selection()):
+        return
     try:
         publish_tree_selection(state, source="pcs_table")
     except Exception:
@@ -2429,8 +2432,10 @@ def build_app():
         rh_tip.set_hover_text("")
         rh_ranges.clear()
         state["_rh_row_residuals"] = {}
-        for it in rh_tree.get_children():
-            rh_tree.delete(it)
+        previous = rh_tree.get_children()
+        reuse = state.get("_rotation_preview") and state.get("atom_data")
+        if not reuse:
+            rh_tree.delete(*previous)
         summary = state.get("ensemble_summary", lambda: None)() if state.get("atom_data") else None
         frames = [summary.reference] if summary else (
             state.get("ensemble_table_frames", lambda: [])() if state.get("atom_data") else [])
@@ -2460,7 +2465,10 @@ def build_app():
 
         use_axrh = bool(state.get("rh_calc_enabled", False))
 
-        for row in rows:
+        if reuse and len(rows) != len(previous):
+            rh_tree.delete(*previous)
+            reuse = False
+        for index, row in enumerate(rows):
             residual = None
             try:
                 # row layout:
@@ -2474,7 +2482,11 @@ def build_app():
                 residual = None
 
             tags = classify_residual_tag(state, residual)
-            item = rh_tree.insert("", "end", values=row, tags=tags)
+            if reuse:
+                item = previous[index]
+                rh_tree.item(item, values=row, tags=tags)
+            else:
+                item = rh_tree.insert("", "end", values=row, tags=tags)
             state["_rh_row_residuals"][item] = residual
 
         if hasattr(state["root"], "_stripe_treeview"):
@@ -5854,73 +5866,7 @@ def recompute_plot_inputs(state):
     polar_data, rotated_coords = filter_atoms(state)
     return pcs_values, theta_values, tensor, polar_data, rotated_coords
 
-def update_graph(state):
-    tensor = state['tensor_entry'].get()
-    tensor = float(tensor) if tensor else 1.0
-    pcs_min = float(state['pcs_min_entry'].get())
-    pcs_max = float(state['pcs_max_entry'].get())
-    pcs_interval = float(state['pcs_interval_entry'].get())
-    if not np.all(np.isfinite((pcs_min, pcs_max, pcs_interval))):
-        raise ValueError("PCS range and interval must be finite numbers.")
-    if pcs_interval <= 0:
-        raise ValueError("PCS interval must be greater than 0.")
-    pcs_values = np.arange(pcs_min, pcs_max + pcs_interval, pcs_interval)
-    # Reject invalid display inputs before committing the pending tensor edit.
-    state["tensor"] = tensor
-    _sync_legacy_pcs_tensor(state, source="legacy:update_graph")
-    refresh_tensor_label = state.get("refresh_tensor_state_label")
-    if callable(refresh_tensor_label):
-        refresh_tensor_label()
-    state['pcs_values'] = pcs_values
-
-    if state.get('atom_data'):
-        polar_data, rotated_coords = filter_atoms(state)
-        update_table(state, polar_data, rotated_coords, tensor, state['delta_exp_values'])
-        try:
-            state['root']._stripe_treeview(state['tree'])
-        except Exception:
-            pass
-    else:
-        polar_data = None
-        rotated_coords = None
-
-    theta_values = state.get('theta_values')
-    if theta_values is None:
-        theta_values = np.linspace(0, 2*np.pi, 500)
-    state['theta_values'] = theta_values
-
-    plot_graph(state, pcs_values, theta_values, tensor, polar_data=polar_data, rotated_coords=rotated_coords)
-    plot_cartesian_graph(state)
-    update_molar_value(state, tensor)
-    refresh_md_tensor = state.get("refresh_md_tensor")
-    if refresh_md_tensor:
-        refresh_md_tensor()
-    refresh_sensitivity = state.get("refresh_motion_sensitivity")
-    if refresh_sensitivity:
-        refresh_sensitivity()
-    try:
-        refresh_susceptibility = state.get("refresh_susceptibility_display")
-        if callable(refresh_susceptibility):
-            refresh_susceptibility(capture=True)
-    except Exception:
-        pass
-    try:
-        if state.get("chi_auto_calc_var") and state["chi_auto_calc_var"].get():
-            if "maybe_calc_chi" in state:
-                state["root"].after(0, lambda: state["maybe_calc_chi"](None))
-    except Exception as e:
-        print("auto-calc failed:", e)
-
-    if 'fit_proton_list' in state:
-        try:
-            populate_fitting_controls(state)
-        except Exception:
-            pass
-
-    sync_scope = state.get("sync_atom_display")
-    if sync_scope:
-        sync_scope()
-
+def _refresh_structure_windows(state):
     # projection window
     try:
         win = state.get("projection_popup")
@@ -5956,6 +5902,101 @@ def update_graph(state):
     except Exception as exc:
         state["_pcs_pyvista_refresh_error"] = exc
 
+
+def update_graph(state):
+    state.pop("_completed_rotation", None)
+    tensor = state['tensor_entry'].get()
+    tensor = float(tensor) if tensor else 1.0
+    pcs_min = float(state['pcs_min_entry'].get())
+    pcs_max = float(state['pcs_max_entry'].get())
+    pcs_interval = float(state['pcs_interval_entry'].get())
+    if not np.all(np.isfinite((pcs_min, pcs_max, pcs_interval))):
+        raise ValueError("PCS range and interval must be finite numbers.")
+    if pcs_interval <= 0:
+        raise ValueError("PCS interval must be greater than 0.")
+    pcs_values = np.arange(pcs_min, pcs_max + pcs_interval, pcs_interval)
+    # Reject invalid display inputs before committing the pending tensor edit.
+    state["tensor"] = tensor
+    _sync_legacy_pcs_tensor(state, source="legacy:update_graph")
+    refresh_tensor_label = state.get("refresh_tensor_state_label")
+    if callable(refresh_tensor_label):
+        refresh_tensor_label()
+    state['pcs_values'] = pcs_values
+
+    if state.get('atom_data'):
+        polar_data, rotated_coords = filter_atoms(state)
+        update_table(state, polar_data, rotated_coords, tensor, state['delta_exp_values'])
+        if "_rotation_preview" in state:
+            tree = state["tree"]
+            rows = tree.selection()
+            context = state.get("selection_context")
+            if rows and context and tuple(int(tree.item(row, "values")[0]) for row in rows) == context.ref_ids:
+                # Selection restoration queues Tk events even when the Ref is unchanged.
+                marker = (tree, rows)
+                state["_rotation_rendered_selection"] = marker
+                def expire():
+                    if state.get("_rotation_rendered_selection") is marker:
+                        state.pop("_rotation_rendered_selection", None)
+                tree.after(0, expire)
+        try:
+            state['root']._stripe_treeview(state['tree'])
+        except Exception:
+            pass
+    else:
+        polar_data = None
+        rotated_coords = None
+
+    theta_values = state.get('theta_values')
+    if theta_values is None:
+        theta_values = np.linspace(0, 2*np.pi, 500)
+    state['theta_values'] = theta_values
+
+    plot_graph(state, pcs_values, theta_values, tensor, polar_data=polar_data, rotated_coords=rotated_coords)
+    if not state.get("_rotation_preview") or state["cartesian_canvas"].get_tk_widget().winfo_ismapped():
+        plot_cartesian_graph(state)
+    if state.get("_rotation_preview"):
+        refresh_rhombicity = state.get("rh_refresh_table")
+        if refresh_rhombicity and state.get("atom_data"):
+            refresh_rhombicity()
+        _refresh_structure_windows(state)
+        return
+    _finish_graph_update(state, tensor)
+
+
+def _finish_graph_update(state, tensor, *, views_current=False):
+    update_molar_value(state, tensor)
+    refresh_md_tensor = state.get("refresh_md_tensor")
+    if refresh_md_tensor:
+        refresh_md_tensor()
+    refresh_sensitivity = state.get("refresh_motion_sensitivity")
+    if refresh_sensitivity:
+        refresh_sensitivity()
+    try:
+        refresh_susceptibility = state.get("refresh_susceptibility_display")
+        if callable(refresh_susceptibility):
+            refresh_susceptibility(capture=True)
+    except Exception:
+        pass
+    try:
+        if state.get("chi_auto_calc_var") and state["chi_auto_calc_var"].get():
+            if "maybe_calc_chi" in state:
+                state["root"].after(0, lambda: state["maybe_calc_chi"](None))
+    except Exception as e:
+        print("auto-calc failed:", e)
+
+    if 'fit_proton_list' in state:
+        try:
+            populate_fitting_controls(state)
+        except Exception:
+            pass
+
+    sync_scope = state.get("sync_atom_display")
+    if sync_scope:
+        sync_scope()
+
+    if not views_current:
+        _refresh_structure_windows(state)
+
     refresh_preview = state.get("refresh_ensemble_preview")
     if refresh_preview and state.get("ensemble_frame_var").get() != "Source":
         refresh_preview()
@@ -5964,7 +6005,7 @@ def update_graph(state):
     # Main pcs_by_id and NMR use the explicit active prediction-model policy.
     try:
         refresh_rhombicity = state.get("rh_refresh_table")
-        if callable(refresh_rhombicity) and state.get("atom_data"):
+        if not views_current and callable(refresh_rhombicity) and state.get("atom_data"):
             refresh_rhombicity()
     except Exception:
         pass
@@ -6068,17 +6109,59 @@ def reset_values(state, *, record_history=True):
 
 @parameter_edit("Rotate structure")
 def on_angle_slider(state, axis, value):
-    if axis == 'x':
-        state['angle_x_entry'].delete(0, tk.END)
-        state['angle_x_entry'].insert(0, f"{float(value):.1f}")
-    elif axis == 'y':
-        state['angle_y_entry'].delete(0, tk.END)
-        state['angle_y_entry'].insert(0, f"{float(value):.1f}")
-    elif axis == 'z':
-        if 'angle_z_entry' in state:
-            state['angle_z_entry'].delete(0, tk.END)
-            state['angle_z_entry'].insert(0, f"{float(value):.1f}")
-    update_graph(state)
+    entry = state.get(f"angle_{axis}_entry")
+    if entry is not None:
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{float(value):.1f}")
+    gesture = state.get("_parameter_gesture")
+    if not gesture:
+        _refresh_rotation(state)
+        return
+    slider = gesture[3]
+    def current_angles():
+        return tuple(state[f"angle_{name}_var"].get() for name in "xyz")
+
+    def render_latest():
+        angles = current_angles()
+        completed = state.get("_completed_rotation")
+        if completed and completed[0] is gesture and completed[1] == angles:
+            return completed[2]
+        cartesian_visible = state["cartesian_canvas"].get_tk_widget().winfo_ismapped()
+        _refresh_rotation(state, preview=True)
+        state["_completed_rotation"] = (gesture, angles, cartesian_visible)
+        return cartesian_visible
+
+    def preview():
+        slider._rotation_timer = None
+        if state.get("_parameter_gesture") is gesture:
+            render_latest()
+
+    if getattr(slider, "_rotation_timer", None) is None:
+        slider._rotation_timer = state["root"].after(16, preview)
+
+    def finish():
+        if slider._rotation_timer is not None:
+            state["root"].after_cancel(slider._rotation_timer)
+            slider._rotation_timer = None
+        try:
+            if not render_latest():
+                plot_cartesian_graph(state)
+            _finish_graph_update(state, state["tensor"], views_current=True)
+        finally:
+            state.pop("_completed_rotation", None)
+
+    slider._finish_rotation = finish
+
+
+def _refresh_rotation(state, *, preview=False):
+    state["_rotation_preview"] = preview
+    state["_rotation_data"] = {}
+    try:
+        update_graph(state)
+    finally:
+        state.pop("_rotation_preview", None)
+        state.pop("_rotation_data", None)
+
 
 @parameter_edit("Edit structure orientation")
 def on_angle_entry_commit(state, axis):
@@ -6832,6 +6915,15 @@ def create_checklist(state):
     populate_fitting_controls(state)
 
 def filter_atoms(state):
+    cache = state.get("_rotation_data")
+    if cache is None:
+        return _filter_atoms(state)
+    if "polar" not in cache:
+        cache["polar"] = _filter_atoms(state)
+    return cache["polar"]
+
+
+def _filter_atoms(state):
     # Use effective coords for 2D/table, keep raw for 3D separately. Visibility
     # is resolved by authoritative Ref ID; filtering never renumbers atoms.
     atom_data = state.get("atom_data_eff") or state.get("atom_data") or []

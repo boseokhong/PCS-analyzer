@@ -524,14 +524,32 @@ class EnsembleTab(ttk.Frame):
         return layers
 
     def prepare_frame(self, n, *, for_table=False, use_scope=True):
+        cache = self.state.get("_rotation_data")
+        # A table includes filtered-out Refs. Only share equivalent display scopes.
+        scoped = use_scope and self.state.get("atom_display_mode", "Full frame") != "Full frame"
+        key = ("frame", n, for_table, scoped)
+        if cache is not None and key in cache:
+            return cache[key].copy()
+        if cache is not None and not for_table and not scoped:
+            table = cache.get(("frame", n, True, False))
+            if table is not None:
+                from logic.visibility import visible_ref_id_set
+                atoms = self.state.get("atom_data_eff") or list(zip(table["elements"], *table["coords"].T))
+                visible = visible_ref_id_set(self.state, atom_data=atoms, ref_ids=table["ref_ids"])
+                if visible.issuperset(table["ref_ids"]):
+                    return table.copy()
         from logic.ensemble_view import prepare_frame
         xyz = self.result_xyz(int(n))
         if self.imported:
             center = self.sampler.index[self.state["metal_ref_id"]]
             xyz = xyz - xyz[center] + self.sampler.source[center]
-        return prepare_frame(self.state, n, self.sampler.refs,
+        frame = prepare_frame(self.state, n, self.sampler.refs,
                              [self.graph.atom(r).element for r in self.sampler.refs],
                              xyz, for_table=for_table, use_scope=use_scope)
+        # Keep a bounded working set even for a streamed MD mean.
+        if cache is not None and len(cache) < 200:
+            cache[key] = frame.copy()
+        return frame
 
     def clear_frames(self):
         self.mean_summaries.clear()

@@ -393,6 +393,11 @@ def _draw_3d_plot(state):
     if fig is None or canvas is None:
         return
 
+    if state.get("_rotation_preview"):
+        refresh = getattr(fig, "_rotate_structure", None)
+        if refresh and refresh():
+            return
+    fig._rotate_structure = None
     from logic.pcs_document import active_document_id
     from ui.document_integrations import active_document_title
 
@@ -495,8 +500,9 @@ def _draw_3d_plot(state):
 
     bond_scale = _get_3d_bond_scale(state)
     bonds = [] if overlay_active else calculate_bonds(coords, elements, bond_scale=bond_scale)
+    bond_lines = []
     for i, j in bonds:
-        ax.plot(
+        line, = ax.plot(
             [coords[i, 0], coords[j, 0]],
             [coords[i, 1], coords[j, 1]],
             [coords[i, 2], coords[j, 2]],
@@ -504,6 +510,8 @@ def _draw_3d_plot(state):
             lw=2.0,
             alpha=0.9,
         )
+
+        bond_lines.append(line)
 
     pick_pairs = []
 
@@ -641,8 +649,49 @@ def _draw_3d_plot(state):
 
     from ui.ensemble_overlay_plot import draw_overlay
     pick_overlay = draw_overlay(state, ax, "3d")
+    atoms_batch = sticks = None
+    def rotate():
+        nonlocal atoms_batch, sticks
+        if show_labels or color_mode == "PCS" or ref_visible or avg_visible:
+            return False
+        current = _get_3d_view_data(state)
+        if current is None or tuple(current["ref_ids"]) != tuple(ref_ids):
+            return False
+        xyz = np.asarray(current["coords"])
+        if bonds:
+            if sticks is None:
+                from mpl_toolkits.mplot3d.art3d import Line3DCollection
+                sticks = Line3DCollection(xyz[bonds], colors="gray", linewidths=2, alpha=.9)
+                ax.add_collection3d(sticks)
+                for line in bond_lines:
+                    line.set_visible(False)
+            sticks.set_segments(xyz[bonds])
+        if pick_pairs:
+            if atoms_batch is None:
+                atoms_batch = ax.scatter(*xyz.T, s=[pt.get_sizes()[0] for pt, _ in pick_pairs],
+                                         c=colors, alpha=.9,
+                                         edgecolors=["yellow" if rid == selected_ref else "white" for _, rid in pick_pairs],
+                                         linewidths=[1.5 if rid == selected_ref else .5 for _, rid in pick_pairs])
+                for pt, _ in pick_pairs:
+                    pt.set_visible(False)
+            atoms_batch._offsets3d = tuple(xyz.T)
+        if pick_overlay and not pick_overlay.rotate():
+            return False
+        canvas.draw_idle()
+        return True
+    fig._rotate_structure = rotate
+
     def _on_click(event):
         if pick_overlay and pick_overlay(event):
+            return
+        if atoms_batch is not None:
+            if event.inaxes is ax and event.button == 1:
+                x, y, _ = proj3d.proj_transform(*atoms_batch._offsets3d, ax.get_proj())
+                pixels = ax.transData.transform(np.column_stack((x, y)))
+                distances = np.linalg.norm(pixels - (event.x, event.y), axis=1)
+                index = int(np.argmin(distances))
+                if distances[index] <= 7:
+                    publish_ref_selection(state, [ref_ids[index]], source="3d_structure")
             return
         for artist, rid in pick_pairs:
             contains, _ = artist.contains(event)

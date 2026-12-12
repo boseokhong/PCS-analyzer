@@ -9,7 +9,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from logic.ensemble_view import displayed_frames
 from logic.selection_context import ensure_selection_hub, publish_ref_selection
 from logic.chem_constants import CPK_COLORS
-from logic.pcs_forward_api import PCSAtom, PCSPredictionRequest, PCSTensor
+from logic.pcs_forward_api import PCSTensor
 from logic.pcs_forward_model import PCSForwardEngine
 from logic.pcs_prediction_model import (
     get_prediction_model,
@@ -20,7 +20,6 @@ from ui.theme_palette import presentation_palette, theme_id
 
 
 _PCS_PROJECTION_ENGINE = PCSForwardEngine()
-_PCS_PROJECTION_CHUNK_SIZE = 8192
 
 
 def atom_projection_angles(coords):
@@ -321,39 +320,8 @@ def _pcs_from_grid(gax, grh, dchi_ax, dchi_rh):
         np.asarray(gax, dtype=float),
         np.asarray(grh, dtype=float),
     )
-    shape = gax_values.shape
-    flat_gax = gax_values.reshape(-1)
-    flat_grh = grh_values.reshape(-1)
-    tensor = PCSTensor(
-        dchi_ax=float(dchi_ax),
-        dchi_rh=float(dchi_rh),
-        rhombic_enabled=True,
-    )
-    values = np.empty(len(flat_gax), dtype=float)
-
-    for start in range(0, len(flat_gax), _PCS_PROJECTION_CHUNK_SIZE):
-        stop = min(start + _PCS_PROJECTION_CHUNK_SIZE, len(flat_gax))
-        atoms = tuple(
-            PCSAtom(ref_id=index - start, position=(0.0, 0.0, 0.0))
-            for index in range(start, stop)
-        )
-        request = PCSPredictionRequest(
-            tensor=tensor,
-            atoms=atoms,
-            request_id="projection-grid",
-        )
-        prediction = _PCS_PROJECTION_ENGINE.predict_with_effective_geometry(
-            request,
-            {
-                index - start: (float(flat_gax[index]), float(flat_grh[index]))
-                for index in range(start, stop)
-            },
-        )
-        values[start:stop] = [
-            item.pcs_ppm for item in prediction.atom_predictions
-        ]
-
-    values = values.reshape(shape)
+    tensor = PCSTensor(dchi_ax=float(dchi_ax), dchi_rh=float(dchi_rh), rhombic_enabled=True)
+    values = _PCS_PROJECTION_ENGINE.predict_factor_array(tensor, gax_values, grh_values)
     return float(values) if values.ndim == 0 else values
 
 
@@ -390,63 +358,7 @@ def _nice_levels(vlim):
     return levels
 
 
-def _draw_projection_plot(state):
-    fig = state.get("projection_figure")
-    canvas = state.get("projection_canvas")
-    if fig is None or canvas is None:
-        return
-
-    old_cid = state.pop("projection_click_cid", None)
-    if old_cid is not None:
-        fig.canvas.mpl_disconnect(old_cid)
-    fig.clear()
-    win = state.get("projection_popup")
-    try:
-        if win is not None and win.winfo_exists():
-            win.title(active_document_title(state, "Projection"))
-    except Exception:
-        pass
-    fonts = state.get("projection_fonts", {}) or state.get("fonts", {}) or {}
-    plot_title = fonts.get("plot_title", 10)
-    plot_label = fonts.get("plot_label", 9)
-    plot_tick = fonts.get("plot_tick", 8)
-    plot_legend = fonts.get("plot_legend", 8)
-    state.pop("projection_highlight", None)
-
-    if not state.get("atom_data"):
-        ax = fig.add_subplot(111)
-        ax.text(
-            0.5,
-            0.5,
-            "No structure loaded.",
-            transform=ax.transAxes,
-            ha="center",
-            va="center",
-        )
-        ax.set_axis_off()
-        state["projection_click_cid"] = None
-        canvas.draw_idle()
-        return
-
-    mode_var = state.get("projection_mode_var")
-    r_var = state.get("projection_r_var")
-    show_atoms_var = state.get("projection_show_atoms_var")
-    show_h_var = state.get("projection_show_h_var")
-
-    mode = mode_var.get() if mode_var is not None else "φ / cos(θ)"
-
-    try:
-        r_fixed = float(r_var.get()) if r_var is not None else 10.0
-        if r_fixed <= 0:
-            r_fixed = 10.0
-    except Exception:
-        r_fixed = 10.0
-
-    show_atoms = bool(show_atoms_var.get()) if show_atoms_var is not None else True
-    show_h = bool(show_h_var.get()) if show_h_var is not None else True
-
-    dchi_ax, dchi_rh = _get_projection_tensor(state)
-
+def _projection_background(fig, mode, r_fixed, dchi_ax, dchi_rh, plot_title, plot_label, plot_tick):
     n_theta, n_phi = 180, 360
     theta_grid = np.linspace(1e-3, np.pi - 1e-3, n_theta)
     phi_grid = np.linspace(-np.pi, np.pi, n_phi)
@@ -549,6 +461,79 @@ def _draw_projection_plot(state):
         cb.set_label("PCS (ppm)", fontsize=plot_tick)
         cb.ax.tick_params(labelsize=plot_tick)
 
+    return ax
+
+
+def _draw_projection_plot(state):
+    fig = state.get("projection_figure")
+    canvas = state.get("projection_canvas")
+    if fig is None or canvas is None:
+        return
+
+    old_cid = state.pop("projection_click_cid", None)
+    if old_cid is not None:
+        fig.canvas.mpl_disconnect(old_cid)
+    win = state.get("projection_popup")
+    try:
+        if win is not None and win.winfo_exists():
+            win.title(active_document_title(state, "Projection"))
+    except Exception:
+        pass
+    fonts = state.get("projection_fonts", {}) or state.get("fonts", {}) or {}
+    plot_title = fonts.get("plot_title", 10)
+    plot_label = fonts.get("plot_label", 9)
+    plot_tick = fonts.get("plot_tick", 8)
+    plot_legend = fonts.get("plot_legend", 8)
+    state.pop("projection_highlight", None)
+
+    if not state.get("atom_data"):
+        fig._projection_background = None
+        fig.clear()
+        ax = fig.add_subplot(111)
+        ax.text(
+            0.5,
+            0.5,
+            "No structure loaded.",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+        )
+        ax.set_axis_off()
+        state["projection_click_cid"] = None
+        canvas.draw_idle()
+        return
+
+    mode_var = state.get("projection_mode_var")
+    r_var = state.get("projection_r_var")
+    show_atoms_var = state.get("projection_show_atoms_var")
+    show_h_var = state.get("projection_show_h_var")
+
+    mode = mode_var.get() if mode_var is not None else "φ / cos(θ)"
+
+    try:
+        r_fixed = float(r_var.get()) if r_var is not None else 10.0
+        if r_fixed <= 0:
+            r_fixed = 10.0
+    except Exception:
+        r_fixed = 10.0
+
+    show_atoms = bool(show_atoms_var.get()) if show_atoms_var is not None else True
+    show_h = bool(show_h_var.get()) if show_h_var is not None else True
+
+    dchi_ax, dchi_rh = _get_projection_tensor(state)
+
+    key = (mode, r_fixed, dchi_ax, dchi_rh, plot_title, plot_label, plot_tick)
+    previous = getattr(fig, "_projection_background", None)
+    if previous and previous[0] == key and previous[1] in fig.axes:
+        _, ax, overlays = previous
+        for artist in overlays:
+            artist.remove()
+    else:
+        fig.clear()
+        ax = _projection_background(fig, mode, r_fixed, dchi_ax, dchi_rh, plot_title, plot_label, plot_tick)
+    overlays = []
+    fig._projection_background = (key, ax, overlays)
+
     markers = []
     if show_atoms:
         frames = displayed_frames(state)
@@ -571,19 +556,21 @@ def _draw_projection_plot(state):
             points = np.column_stack((phi, ordinate))
             color = frame.get("color")
             colors = color or [_get_atom_color(label) for label, keep in zip(frame["labels"], visible) if keep]
-            ax.scatter(*points.T, c=colors, s=22 if color else 30, alpha=.5 if color else 1,
+            atoms = ax.scatter(*points.T, c=colors, s=22 if color else 30, alpha=.5 if color else 1,
                        edgecolors="white", linewidths=.4, zorder=5)
             marker = ax.scatter([], [], s=65, facecolors=color or "none",
                                 edgecolors="black" if color else "gold", linewidths=1.5, zorder=8)
+            overlays.extend((atoms, marker))
             markers.append((ids[visible], points, marker))
 
-    def highlight(ref):
+    def highlight(ref, *, redraw=True):
         for ids, points, marker in markers:
             marker.set_offsets(points[ids == ref])
-        canvas.draw_idle()
+        if redraw:
+            canvas.draw_idle()
 
     state["projection_highlight"] = highlight
-    highlight(ensure_selection_hub(state).context.primary_ref_id)
+    highlight(ensure_selection_hub(state).context.primary_ref_id, redraw=False)
     def _on_click(event):
         if event.inaxes != ax or event.button != 1:
             return
@@ -599,6 +586,15 @@ def _draw_projection_plot(state):
 
     state["projection_click_cid"] = fig.canvas.mpl_connect("button_press_event", _on_click)
 
+    if state.get("_rotation_preview"):
+        from ui.rotation_artists import RotationArtists
+        moving = getattr(fig, "_rotation_artists", None)
+        if moving is None or moving.ax is not ax:
+            moving = fig._rotation_artists = RotationArtists(ax, overlays)
+        moving.artists = overlays
+        moving.paint()
+        return
+    fig._rotation_artists = None
     try:
         if mode != "φ / cos(θ)":
             fig.tight_layout(pad=0.3)

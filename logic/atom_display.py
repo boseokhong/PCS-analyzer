@@ -22,7 +22,11 @@ def scoped_atoms(state, atoms, refs):
 
 def scoped_polar_data(state):
     """Reuse the active rotation and effective-atom path on a view-local copy."""
+    cache = state.get("_rotation_data")
+    if cache is not None and "scoped_polar" in cache:
+        return cache["scoped_polar"]
     view = state.copy()
+    view.pop("_rotation_data", None)
     effective = state.get("atom_data_eff") or state["atom_data"]
     refs = state.get("atom_ids_eff") or state.get("atom_ids") or range(1, len(effective)+1)
     view["atom_data_eff"], allowed = scoped_atoms(state, effective, refs)
@@ -32,4 +36,7 @@ def scoped_polar_data(state):
     polar, xyz = state["filter_atoms"](view)
     rows = [(p, x, rid) for p, x, rid in zip(polar, xyz, view["current_selected_ids"]) if rid in allowed]
     reference = [p for p, rid in zip(view["torsion_reference_polar_data"], view["torsion_reference_ref_ids"]) if rid in raw_allowed]
-    return [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows], reference
+    result = [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows], reference
+    if cache is not None:
+        cache["scoped_polar"] = result
+    return result

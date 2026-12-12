@@ -877,13 +877,12 @@ def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
     """Update Main ``pcs_by_id`` with the active prediction-model policy."""
     tree = state['tree']
     state.pop("_ensemble_source_cells", None)
-    # 모든 행 비우기
-    for r in tree.get_children():
-        tree.delete(r)
-
-    # 현재 표시 중인 행의 Ref(ID) 목록
     ids = state.get('current_selected_ids', [])
-    state['row_by_id'] = {}  # 클릭/하이라이트 용 역방향 매핑
+    previous_rows = state.get('row_by_id', {})
+    reuse_rows = state.get("_rotation_preview") and tuple(previous_rows) == tuple(ids)
+    if not reuse_rows:
+        tree.delete(*tree.get_children())
+    state['row_by_id'] = {}
     state['_main_row_residuals'] = {}
 
     pcs_by_id = state.setdefault('pcs_by_id', {})
@@ -913,7 +912,7 @@ def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
 
     # r/theta remain representative display geometry. Effective factors retain
     # the existing pseudo-atom and torsional-ensemble calculation semantics.
-    _, _, _, gax_eff, grh_eff = effective_geometry_factors(
+    factors = effective_geometry_factors(
         ids,
         rotated_coords,
         np.zeros(3, dtype=float),
@@ -921,6 +920,10 @@ def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
         raw_coords_by_id=state.get("last_rotated_raw_by_id", {}) or {},
         torsion_groups=torsion_groups,
     )
+
+    _, _, _, gax_eff, grh_eff = factors
+    if "_rotation_data" in state:
+        state["_rotation_data"]["geometry_factors"] = factors
 
     row_count = min(len(polar_data), len(rotated_coords))
     row_ref_ids = tuple(
@@ -987,15 +990,13 @@ def update_table(state, polar_data, rotated_coords, tensor, delta_exp_values):
 
         tags = classify_residual_tag(state, residual)
 
-        item = tree.insert(
-            "",
-            state['tk'].END,
-            values=(
-                ref_id, atom_disp, f"{dx:.6f}", f"{dy:.6f}", f"{dz:.6f}",
-                f"{geom_param:.6f}", f"{delta_pcs: .2f}", delta_exp_str
-            ),
-            tags=tags
-        )
+        values = (ref_id, atom_disp, f"{dx:.6f}", f"{dy:.6f}", f"{dz:.6f}",
+                  f"{geom_param:.6f}", f"{delta_pcs: .2f}", delta_exp_str)
+        if reuse_rows:
+            item = previous_rows[ref_id]
+            tree.item(item, values=values, tags=tags)
+        else:
+            item = tree.insert("", "end", values=values, tags=tags)
         state['row_by_id'][ref_id] = item
         state['_main_row_residuals'][item] = residual
 

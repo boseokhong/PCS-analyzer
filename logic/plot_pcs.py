@@ -39,6 +39,27 @@ def calculate_r(pcs_value, theta, tensor):
     return axial_pcs_radius(pcs_value, theta, tensor)
 
 
+def _polar_geometry(state, polar_data, rotated_coords):
+    if rotated_coords is None and state.get("atom_data"):
+        rotated_coords = state.get("_pcs_last_rotated_coords")
+
+    ids = state.get("current_selected_ids", []) or []
+    ref_polar = state.get("torsion_reference_polar_data", []) or []
+    frame = state.get("ensemble_frame_data", lambda: None)()
+    if state.get("ensemble_overlay_active", lambda: False)():
+        polar_data, rotated_coords, ids, ref_polar = [], [], [], []
+    elif frame is not None:
+        ids = frame["ref_ids"]
+        polar_data = list(zip(frame["labels"], frame["radius"], frame["theta"]))
+        rotated_coords = frame["coords"].tolist()
+        ref_polar = []
+    elif state.get("atom_display_mode", "Full frame") != "Full frame" and state.get("atom_data"):
+        from logic.atom_display import scoped_polar_data
+        polar_data, rotated_coords, ids, ref_polar = scoped_polar_data(state)
+
+    return polar_data, rotated_coords, ids, ref_polar
+
+
 def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, polar_data=None, rotated_coords=None, store_click_key=None):
     """
     Draw one PCS polar plot onto the given figure/canvas pair.
@@ -55,6 +76,11 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     plot_tick = fonts.get("plot_tick", 8)
     plot_legend = fonts.get("plot_legend", 6)
 
+    if state.get("_rotation_preview"):
+        refresh = getattr(fig, "_rotate_polar", None)
+        if refresh and refresh(polar_data, rotated_coords):
+            return
+    fig._rotate_polar = None
     fig.clear()
     ax = fig.add_subplot(1, 1, 1, projection="polar")
 
@@ -125,22 +151,9 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     except Exception:
         bond_tol = 0.03
 
-    if rotated_coords is None and state.get("atom_data"):
-        rotated_coords = state.get("_pcs_last_rotated_coords")
-
-    ids = state.get("current_selected_ids", []) or []
-    ref_polar = state.get("torsion_reference_polar_data", []) or []
-    frame = state.get("ensemble_frame_data", lambda: None)()
-    if state.get("ensemble_overlay_active", lambda: False)():
-        polar_data, rotated_coords, ids, ref_polar = [], [], [], []
-    elif frame is not None:
-        ids = frame["ref_ids"]
-        polar_data = list(zip(frame["labels"], frame["radius"], frame["theta"]))
-        rotated_coords = frame["coords"].tolist()
-        ref_polar = []
-    elif state.get("atom_display_mode", "Full frame") != "Full frame" and state.get("atom_data"):
-        from logic.atom_display import scoped_polar_data
-        polar_data, rotated_coords, ids, ref_polar = scoped_polar_data(state)
+    polar_data, rotated_coords, ids, ref_polar = _polar_geometry(state, polar_data, rotated_coords)
+    bond_segments = []
+    moving_markers = []
 
     # Bond drawing
     # - Bond detection still uses real 3D distances from rotated_coords.
@@ -222,7 +235,7 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                     if th_mid is None:
                         continue
 
-                    ax.plot(
+                    left, = ax.plot(
                         [th_i, th_mid],
                         [r_i, r_mid],
                         color=get_cpk_color(atom_i),
@@ -230,7 +243,7 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                         alpha=0.7,
                         zorder=2,
                     )
-                    ax.plot(
+                    right, = ax.plot(
                         [th_mid, th_j],
                         [r_mid, r_j],
                         color=get_cpk_color(atom_j),
@@ -238,6 +251,7 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                         alpha=0.7,
                         zorder=2,
                     )
+                    bond_segments.append((i, j, left, right))
 
     # PCS_PATCH_TORSIONAL_ENSEMBLE_PHASE3
     # PCS_PATCH_TORSIONAL_ENSEMBLE_PHASE4
@@ -245,9 +259,9 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
     # Reference positions are filled element-coloured markers; averaged positions
     # below are hollow markers of the same element colour.
     if ref_polar:
-        for ref_atom, rr, th in ref_polar:
+        for ref_index, (ref_atom, rr, th) in enumerate(ref_polar):
             th_plot = np.pi - th if (plot_90 and th > np.pi / 2) else th
-            ax.scatter(
+            pt = ax.scatter(
                 [th_plot],
                 [rr],
                 s=16,
@@ -258,6 +272,8 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                 marker="o",
                 zorder=3.5,
             )
+
+            moving_markers.append((pt, ref_index, True))
 
     click_pairs = []
 
@@ -336,10 +352,11 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                 )
 
             pt = ax.scatter(theta, r, **scatter_kwargs)
+            moving_markers.append((pt, i, False))
             # Selection remains a separate yellow ring so averaged markers keep
             # their element-coloured outline.
             if is_selected and marker != "x":
-                ax.scatter(
+                ring = ax.scatter(
                     theta,
                     r,
                     s=size * 3.2,
@@ -348,6 +365,7 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
                     linewidths=1.6,
                     zorder=8,
                 )
+                moving_markers.append((ring, i, False))
             click_pairs.append((pt, ref_id))
 
     entry = state.get("plot_radius_entry")
@@ -453,11 +471,85 @@ def _draw_single_pcs_plot(fig, canvas, state, pcs_values, theta_values, tensor, 
             state[store_click_key] = None
 
     from ui.ensemble_overlay_plot import draw_overlay
+    from ui.rotation_artists import RotationArtists
+    before_overlay = set(ax.get_children())
     pick_overlay = draw_overlay(state, ax, "polar")
+    moving = RotationArtists(ax, [pt for pt, _, _ in moving_markers] +
+                             [line for _, _, left, right in bond_segments for line in (left, right)])
+    moving.overlay = [a for a in ax.get_children() if a not in before_overlay]
+    moving.artists.extend(moving.overlay)
+
+    batches = []
+    sticks = None
+    edges = np.asarray([(i, j) for i, j, _, _ in bond_segments], dtype=int)
+    def rotate(polar, coords):
+        nonlocal sticks
+        current, _, current_ids, reference = _polar_geometry(state, polar, coords)
+        if tuple(current_ids) != tuple(ids) or len(reference) != len(ref_polar):
+            return False
+        def points(rows):
+            xy = np.array([(theta, radius) for _, radius, theta in rows]).reshape(-1, 2)
+            if plot_90:
+                xy[:, 0] = np.minimum(xy[:, 0], np.pi - xy[:, 0])
+            return xy
+        pos = points(current or [])
+        ref_pos = points(reference)
+        if moving_markers and not batches:
+            groups = {}
+            for artist, i, original in moving_markers:
+                path = artist.get_paths()[0]
+                key = (original, artist.get_zorder(), path.vertices.tobytes(),
+                       len(artist.get_facecolors()) > 0, artist.get_alpha())
+                groups.setdefault(key, []).append((i, artist))
+                artist.set_visible(False)
+                moving.artists.remove(artist)
+            for (original, z, _, filled, alpha), group in groups.items():
+                indices, pts = zip(*group)
+                batch = ax.scatter([], [], zorder=z, alpha=alpha)
+                batch.set_paths(pts[0].get_paths())
+                batch.set_sizes([pt.get_sizes()[0] for pt in pts])
+                batch.set_linewidths([pt.get_linewidths()[0] for pt in pts])
+                batch.set_facecolors([pt.get_facecolors()[0] for pt in pts] if filled else "none")
+                batch.set_edgecolors([pt.get_edgecolors()[0] for pt in pts])
+                batches.append((batch, list(indices), original))
+                moving.artists.append(batch)
+        for batch, indices, original in batches:
+            batch.set_offsets((ref_pos if original else pos)[indices])
+        if edges.size:
+            if sticks is None:
+                from matplotlib.collections import LineCollection
+                lines = [line for _, _, left, right in bond_segments for line in (left, right)]
+                sticks = LineCollection([], colors=[line.get_color() for line in lines],
+                                        linewidths=bond_width, alpha=.7, zorder=2)
+                ax.add_collection(sticks, autolim=False)
+                for line in lines:
+                    line.set_visible(False)
+                    moving.artists.remove(line)
+                moving.artists.append(sticks)
+            theta, radius = pos.T
+            xy = np.column_stack((radius*np.sin(theta), radius*np.cos(theta)))
+            x, y = xy[edges].mean(axis=1).T
+            mid = np.column_stack((np.arctan2(x, y), np.hypot(x, y)))
+            halves = np.stack((pos[edges[:, 0]], mid, mid, pos[edges[:, 1]]), axis=1)
+            sticks.set_segments(halves.reshape(-1, 2, 2))
+        if pick_overlay and not pick_overlay.rotate():
+            return False
+        moving.paint()
+        return True
+    fig._rotate_polar = rotate
     def on_click(event):
         if pick_overlay and pick_overlay(event):
             return
         if event.inaxes != ax:
+            return
+        if batches:
+            for batch, indices, original in batches:
+                if original:
+                    continue
+                hit, info = batch.contains(event)
+                if hit:
+                    publish_ref_selection(state, [ids[indices[info["ind"][0]]]], source="pcs_polar")
+                    break
             return
         for artist, ref_id in click_pairs:
             contains, _ = artist.contains(event)

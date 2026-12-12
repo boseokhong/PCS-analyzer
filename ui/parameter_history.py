@@ -43,6 +43,10 @@ def attach_parameter_gesture(slider, state, label):
         gesture = state.pop("_parameter_gesture", None)
         if gesture and gesture[0] == active_document_id(state):
             gesture[3]._dragging = False
+            finish_rotation = getattr(gesture[3], "_finish_rotation", None)
+            if finish_rotation is not None:
+                gesture[3]._finish_rotation = None
+                finish_rotation()
             changed = finish_edit(state, gesture[1], gesture[2])
             if not changed and callable(state.get("edit_history_recorded")):
                 state["edit_history_recorded"]()

@@ -147,6 +147,8 @@ def build_rh_table_rows(state, filter_atoms_fn, *, frames=None, ranges=None, sum
         else:
             Gax_arr, Grh_arr = (np.array([np.mean([f[k][r] for f in frames]) for r in ids])
                                 for k in ("gax", "grh"))
+    elif "geometry_factors" in state.get("_rotation_data", {}):
+        r_arr, theta_arr, phi_arr, Gax_arr, Grh_arr = state["_rotation_data"]["geometry_factors"]
     else:
         r_arr, theta_arr, phi_arr, Gax_arr, Grh_arr = effective_geometry_factors(
             ids,

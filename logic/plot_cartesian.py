@@ -197,7 +197,7 @@ def _update_selection_status(state, rows=None):
     else:
         var.set("All points")
 
-def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="all", geometry="", frame_metadata=None):
+def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="all", geometry="", frame_metadata=None, fit=None):
     provenance_lines = [f"{label}: {value}" for label, value in (frame_metadata or {}).items()]
     if not rows:
         if provenance_lines:
@@ -210,7 +210,8 @@ def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="
     x = np.asarray([r["gi"] for r in rows], dtype=float)
     y = np.asarray([r["dexp"] for r in rows], dtype=float)
 
-    fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
+    if fit is None:
+        fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
 
     slope = fit["slope"]
     intercept = fit["intercept"]
@@ -315,7 +316,7 @@ def _format_result_text(rows, selected_ref=None, force_origin=False, fit_scope="
 
     return "\n".join(lines)
 
-def _install_pick_handler(state, ax, rows, artists, pick_overlay=None):
+def _install_pick_handler(state, ax, pick_overlay=None):
     canvas = state.get("cartesian_canvas")
     if canvas is None:
         return
@@ -327,7 +328,6 @@ def _install_pick_handler(state, ax, rows, artists, pick_overlay=None):
         except Exception:
             pass
 
-    row_by_id = state.get("row_by_id", {})
     tree = state.get("tree")
 
     def _on_click(event):
@@ -336,30 +336,31 @@ def _install_pick_handler(state, ax, rows, artists, pick_overlay=None):
         if state.get("cartesian_selector_active", False):
             return
 
-        if pick_overlay and pick_overlay(event):
-            return
-        if event.inaxes != ax:
-            return
-        if event.xdata is None or event.ydata is None:
+        if event.inaxes != ax or event.xdata is None or event.ydata is None:
             return
 
-        best = None
-        best_dist = None
-
-        for row, art in zip(rows, artists):
-            offsets = art.get_offsets()
-            if len(offsets) == 0:
-                continue
-            px, py = offsets[0]
-            dist = (px - event.xdata) ** 2 + (py - event.ydata) ** 2
-            if best_dist is None or dist < best_dist:
-                best_dist = dist
-                best = row
-
-        if best is None:
+        rows = state.get("cartesian_plot_rows", ())
+        if not rows:
+            if pick_overlay:
+                pick_overlay(event)
             return
-
+        if state.get("cartesian_mean_description"):
+            pixels = ax.transData.transform([(r["gi"], r["dexp"]) for r in rows])
+            delta = pixels - (event.x, event.y)
+            distances = np.einsum("ij,ij->i", delta, delta)
+            index = int(np.argmin(distances))
+            # A nearby frame point should win only when closer than the mean point.
+            if pick_overlay and distances[index] > 1 and pick_overlay(
+                    event, max_distance_sq=min(49, distances[index])):
+                return
+            best = rows[index]
+        else:
+            if pick_overlay and pick_overlay(event):
+                return
+            best = min(rows, key=lambda row: (row["gi"] - event.xdata)**2 +
+                                             (row["dexp"] - event.ydata)**2)
         ref_id = best["ref_id"]
+        row_by_id = state.get("row_by_id", {})
         frame_var = state.get("ensemble_frame_var")
         if frame_var and frame_var.get() != "Source":
             from logic.selection_context import publish_ref_selection
@@ -516,7 +517,7 @@ def _row_tooltip_text(row):
         lines.append(f"{label}: {row['residual']:.6g}")
     return "\n".join(lines)
 
-def _install_hover_handler(state, ax, rows, artists):
+def _install_hover_handler(state, ax):
     canvas = state.get("cartesian_canvas")
     if canvas is None:
         return
@@ -541,12 +542,6 @@ def _install_hover_handler(state, ax, rows, artists):
     )
     annot.set_visible(False)
 
-    x_vals = np.asarray([r["gi"] for r in rows], dtype=float)
-    y_vals = np.asarray([r["dexp"] for r in rows], dtype=float)
-
-    x_span = max(float(np.max(x_vals) - np.min(x_vals)), 1e-12)
-    y_span = max(float(np.max(y_vals) - np.min(y_vals)), 1e-12)
-
     # 데이터 범위에 따라 hover 허용 반경 설정
     hover_thr2 = (0.03 ** 2 + 0.03 ** 2)  # normalized distance^2
 
@@ -567,12 +562,13 @@ def _install_hover_handler(state, ax, rows, artists):
         best = None
         best_d2 = None
 
-        for row, art in zip(rows, artists):
-            offsets = art.get_offsets()
-            if len(offsets) == 0:
-                continue
-
-            px, py = offsets[0]
+        rows = state.get("cartesian_plot_rows", ())
+        if not rows:
+            return
+        x_span = max(np.ptp([r["gi"] for r in rows]), 1e-12)
+        y_span = max(np.ptp([r["dexp"] for r in rows]), 1e-12)
+        for row in rows:
+            px, py = row["gi"], row["dexp"]
             dx = (px - event.xdata) / x_span
             dy = (py - event.ydata) / y_span
             d2 = dx * dx + dy * dy
@@ -711,6 +707,11 @@ def plot_cartesian_graph(state):
     force_origin = bool(state.get("plot_force_origin_var").get()) if state.get(
         "plot_force_origin_var") is not None else False
 
+    if state.get("_rotation_preview"):
+        refresh = getattr(fig, "_rotate_cartesian", None)
+        if refresh and refresh(rows):
+            return
+    fig._rotate_cartesian = None
     fig.clear()
     ax = fig.add_subplot(111)
     fonts = state.get("fonts", {}) or {}
@@ -747,7 +748,7 @@ def plot_cartesian_graph(state):
         from ui.ensemble_overlay_plot import draw_overlay
         pick_overlay = draw_overlay(state, ax, "cartesian")
         if pick_overlay:
-            _install_pick_handler(state, ax, [], [], pick_overlay)
+            _install_pick_handler(state, ax, pick_overlay)
         canvas.draw()
         _refresh_context_commands(state)
         return
@@ -821,6 +822,7 @@ def plot_cartesian_graph(state):
         )
         artists.append(art)
 
+    fit_line = annotation = None
     if len(fit_rows) >= 2:
         fit = _linear_fit(x, y, force_origin=force_origin, ci_level=0.95)
         slope = fit["slope"]
@@ -833,14 +835,14 @@ def plot_cartesian_graph(state):
             if fit_scope == "all points":
                 label = "Linear fit (b=0)" if force_origin else "Linear fit"
 
-            ax.plot(xx, yy, color="#222222", linewidth=1.6, label=label)
+            fit_line, = ax.plot(xx, yy, color="#222222", linewidth=1.6, label=label)
 
     if selected_ref is not None:
         sel = next((r for r in rows if r["ref_id"] == selected_ref), None)
         if sel is not None:
             ann_text = f"{sel['atom']} (Ref {sel['ref_id']})\nδ = {sel['dexp']:.4g}"
 
-            ax.annotate(
+            annotation = ax.annotate(
                 ann_text,
                 xy=(sel["gi"], sel["dexp"]),
                 xytext=(14, 14),
@@ -875,12 +877,13 @@ def plot_cartesian_graph(state):
         )
 
     from ui.ensemble_overlay_plot import draw_overlay
+    before_overlay = set(ax.get_children())
     pick_overlay = draw_overlay(state, ax, "cartesian")
     if pick_overlay and not state.get("cartesian_mean_description"):
         fit_scope += f" · frame {frame_var.get()}"
     if not state.get("cartesian_selector_active", False):
-        _install_pick_handler(state, ax, rows, artists, pick_overlay)
-        _install_hover_handler(state, ax, rows, artists)
+        _install_pick_handler(state, ax, pick_overlay)
+        _install_hover_handler(state, ax)
 
     _set_result_box_text(
         state,
@@ -893,6 +896,65 @@ def plot_cartesian_graph(state):
             frame_metadata=state.get("cartesian_frame_provenance", {}).get("metadata"),
         )
     )
+    from ui.rotation_artists import RotationArtists
+    moving = RotationArtists(ax, artists + [a for a in (fit_line, annotation) if a is not None])
+    moving.overlay = [a for a in ax.get_children() if a not in before_overlay]
+    moving.artists.extend(moving.overlay)
+    row_ids = tuple(row["ref_id"] for row in rows)
+
+    batches = {}
+    def rotate(current):
+        if tuple(r["ref_id"] for r in current) != row_ids or not current:
+            return False
+        fitted = _get_active_rows_for_fit(state, current)
+        gx = np.array([r["gi"] for r in fitted])
+        shifts = np.array([r["dexp"] for r in fitted])
+        result = None
+        if fit_line is not None:
+            result = _linear_fit(gx, shifts, force_origin=force_origin, ci_level=.95)
+            if not np.isfinite(result["slope"]):
+                return False
+            xx = np.array([gx.min(), gx.max()])
+            fit_line.set_data(xx, result["slope"] * xx + result["intercept"])
+        elif len(fitted) >= 2:
+            return False
+        data = np.array([(row["gi"], row["dexp"]) for row in current])
+        if not batches:
+            for i, artist in enumerate(artists):
+                key = (artist.get_zorder(), artist.get_alpha())
+                if key not in batches:
+                    batch = ax.scatter([], [], zorder=key[0], alpha=key[1])
+                    batches[key] = (batch, [])
+                    moving.artists.append(batch)
+                batches[key][1].append(i)
+                artist.set_visible(False)
+                moving.artists.remove(artist)
+            for batch, indices in batches.values():
+                batch.set_sizes([artists[i].get_sizes()[0] for i in indices])
+                batch.set_edgecolors([artists[i].get_edgecolors()[0] for i in indices])
+                batch.set_linewidths([artists[i].get_linewidths()[0] for i in indices])
+        for batch, indices in batches.values():
+            batch.set_offsets(data[indices])
+            batch.set_facecolors([_point_color_from_dpcs(current[i]["dpcs"]) for i in indices])
+        if annotation is not None:
+            annotation.xy = data[row_ids.index(selected_ref)]
+        if pick_overlay and not pick_overlay.rotate():
+            return False
+        # Rebuild the current data limits, including the two origin guides.
+        extents = [data, np.zeros((1, 2))]
+        if fit_line is not None:
+            extents.append(fit_line.get_xydata())
+        extents.extend(a.get_offsets() for a in moving.overlay if hasattr(a, "get_offsets"))
+        ax.dataLim.update_from_data_xy(np.concatenate(extents), ignore=True)
+        ax.autoscale_view()
+        _set_result_box_text(state, _format_result_text(
+            fitted, selected_ref=selected_ref, force_origin=force_origin, fit_scope=fit_scope, fit=result,
+            geometry=state.get("cartesian_mean_description"),
+            frame_metadata=state.get("cartesian_frame_provenance", {}).get("metadata")))
+        moving.paint()
+        return True
+
+    fig._rotate_cartesian = rotate
     canvas.draw()
     _refresh_context_commands(state)
 
