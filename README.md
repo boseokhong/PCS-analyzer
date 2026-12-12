@@ -85,6 +85,12 @@ Core use cases include:
 
 ## Recent Changes
 
+### Version 1.4.1 — Conformer Search
+
+Two new lock modes preserve the internal geometry of a bonded fragment. Choose `angular_radial_rigid` to fit motion along anchor rays, or `rigid_fragment` for translations, spin and optional tilt. Candidate reports separate PCS agreement from geometry penalties. Existing search defaults are retained.
+
+[Try the rigid-body profile exercise](docs/conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor) · [See the 1.4.1 changes](docs/reference/changelog.md#141)
+
 ### Version 1.4.0 overview
 
 This is a **BIG** one. The interface, NMR workflows, and analysis tools
@@ -434,5 +440,7 @@ The source code is distributed under the BSD 3-Clause License. See `LICENSE` for
 The PCS analyzer name and logo are not licensed under the BSD 3-Clause License. Use of the project name and logo is subject to the terms described in `TRADEMARKS.md`.
 
 ## Acknowledgements
+
+The geometry-preserving Conformer Search modes build on a proposal and reference implementation contributed by Peter Kaden.
 
 In versions up to **v1.3.4**, aspects of the 3D molecular scatter-plot functionality used code or implementation ideas from **Sebastian Dechert**'s [xyz2tab](https://github.com/radi0sus/xyz2tab), distributed under the BSD 3-Clause License. The 3D visualization was rebuilt for **v1.4.0**.

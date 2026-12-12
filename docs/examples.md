@@ -44,6 +44,7 @@ scenario directory, unless another location is explicitly given.
 | Fit PCS and RDC together | `joint_pcs_rdc_demo/noisy/demo.pcsp` | Known-tensor recovery with noise; a separate rank-deficient case is rejected; [Joint PCS+RDC tutorial](fitting/joint-pcs-rdc-tutorial.md) |
 | Fit a simplified PRE model | `pre_demo/noisy/demo.pcsp` | Effective correlation time near 3 ns; compare a restricted-bound case; [PRE tutorial](fitting/pre-tutorial.md) |
 | Compare lanthanides and separate shift contributions | `multi_lanthanide_demo/noisy/demo.pcsp` | Tensor, Reilley and series diagnostics at 300 K; [Multi-Lanthanide tutorial](fitting/multi-lanthanide-tutorial.md) |
+| Profile a rigid fragment on one anchor | `conformer_search_demo/demo.pcsp` | Compare the hinge profile with the one-bond fit using the same shifts; [rigid-body exercise](conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor) |
 | Search a selected torsion | `conformer_search_demo/demo.pcsp` | About +45° rotation with fixed atoms retained; [Conformer Search tutorial](conformer-search/tutorial.md) |
 | Inspect averaging and viewer representations | `averaging_visualization_demo/groups.xyz` | Detect the supplied synthetic groups and compare representations; [averaging tutorial](visualization/averaging-demo.md) |
 | Process raw NMR or import prepared shifts | `nmr_workflow_demo/` | Five picked peaks and four sample assignments in the FID exercise; [FID/CSV tutorial](nmr/tutorial-fid-csv.md) |

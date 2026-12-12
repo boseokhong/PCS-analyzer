@@ -1,7 +1,7 @@
 # app_version.py
 
 APP_NAME = "PCS Analyzer"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 
 GITHUB_REPO = "boseokhong/PCS-analyzer"
 GITHUB_RELEASES_URL = "https://github.com/boseokhong/PCS-analyzer/releases"

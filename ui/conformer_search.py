@@ -54,6 +54,7 @@ import numpy as np
 from scipy.optimize import differential_evolution, minimize
 from scipy.spatial.distance import cdist
 
+from logic.rigid_fragment import InternalGeometry, RayConstrainedPose, RigidFragmentPose, profile_intervals, scan_rigid_profile
 from logic.chem_constants import VDW_RADII, covalent_radii, METAL_ELEMENTS
 from ui.style import get_app_fonts
 
@@ -1396,6 +1397,9 @@ def _rotate_around_axis(
     return rotated + origin
 
 
+RIGID_LOCK_MODES = ("rigid_with_axis", "angular_only", "angular_radial_free", "angular_radial_rigid", "rigid_fragment")
+
+
 class RigidBodyAnchorOptimiser:
     """
     Optimise rigid-body rotation of a molecular fragment around a metal-centred
@@ -1419,6 +1423,10 @@ class RigidBodyAnchorOptimiser:
     angular_radial_free
         Anchor directions from the metal are kept fixed, but each metal-anchor
         radial distance is fitted as an additional parameter.
+
+    angular_radial_rigid
+        Move one connected fragment on one or two anchor rays. The hinge
+        direction is determined by the anchors and follows the coupled slide.
     """
 
     def __init__(
@@ -1437,6 +1445,11 @@ class RigidBodyAnchorOptimiser:
         radial_bounds_rel: Tuple[float, float] = (0.8, 1.2),
         progress_cb=None,
         coordination_config: Optional[dict] = None,
+        max_hinge_deg: float = 180.0,
+        fit_dchi_ax: bool = False,
+        geometry_restraints: bool = False,
+        max_shift: float = 0.3,
+        max_tilt_deg: float = 0.0,
     ):
         if metal_idx is None:
             raise ValueError("metal_idx must be set for rigid-body mode.")
@@ -1444,7 +1457,7 @@ class RigidBodyAnchorOptimiser:
             raise ValueError("At least one anchor atom is required for rigid-body mode.")
 
         lock_mode = str(lock_mode).strip().lower()
-        if lock_mode not in ("rigid_with_axis", "angular_only", "angular_radial_free"):
+        if lock_mode not in RIGID_LOCK_MODES:
             raise ValueError(f"Unknown rigid-body lock mode: {lock_mode!r}")
 
         self.mol = mol
@@ -1492,14 +1505,64 @@ class RigidBodyAnchorOptimiser:
         self._anchor_unit_ref = anchor_vecs / safe_norms[:, None]
         self._anchor_radii_ref = anchor_norms
 
+        self._geometry = InternalGeometry(self._ref, mol.bonds, exclude=[self.metal_idx])
+        if fit_dchi_ax and lock_mode != "angular_radial_rigid":
+            raise ValueError("Axial susceptibility fitting requires angular_radial_rigid mode.")
+        self.fit_dchi_ax = bool(fit_dchi_ax)
+        if geometry_restraints and lock_mode != "angular_radial_free":
+            raise ValueError("Bond and angle restraints require angular_radial_free mode.")
+        self.geometry_restraints = bool(geometry_restraints)
+        self.max_hinge_deg = float(max_hinge_deg) if lock_mode == "angular_radial_rigid" else 180.0
+        if not 0 <= self.max_hinge_deg <= 180:
+            raise ValueError("Maximum hinge angle must be between 0 and 180 degrees.")
+        self.max_tilt_deg = float(max_tilt_deg)
+        if not 0 <= self.max_tilt_deg <= 180 or (self.max_tilt_deg and lock_mode != "rigid_fragment"):
+            raise ValueError("Tilt requires rigid_fragment mode and a limit between 0 and 180 degrees.")
+        self._fragment = None
+        if lock_mode == "rigid_fragment":
+            self.max_shift = float(max_shift)
+            if not np.isfinite(self.max_shift) or self.max_shift <= 0:
+                raise ValueError("Maximum fragment shift must be finite and positive.")
+            spin_fixed = False
+            if self.max_tilt_deg and self.dchi_rh == 0:
+                from scipy.spatial.transform import Rotation
+                tensor_z = Rotation.from_euler("ZYZ", self.euler_zyz).as_matrix()[2]
+                # The PCS centre must also lie on the spin axis.
+                spin_fixed = (np.linalg.norm(np.cross(self._axis, tensor_z)) < 1e-12
+                              and np.linalg.norm(np.cross(self._axis, self.metal - self._origin)) < 1e-12)
+            self._fragment = RigidFragmentPose(self._ref, self.metal_idx, self.anchor_atoms,
+                                               mol.adj, self._axis, self.radial_bounds_rel,
+                                               tilt_enabled=bool(self.max_tilt_deg), spin_fixed=spin_fixed)
+            self._rot_idx = np.asarray(self._fragment.indices)
+        self._pose = None
+        if lock_mode == "angular_radial_rigid":
+            self._pose = RayConstrainedPose(self._ref, self.metal_idx, self.anchor_atoms,
+                                            mol.adj, self.radial_bounds_rel)
+            self._rot_idx = np.asarray(self._pose.indices)
+            self._axis = self._pose.axis
+            self.axis_mode = "anchor hinge" if len(self.anchor_atoms) == 2 else "anchor ray"
+
         self._bonded13 = _precompute_bonded_13(mol)
+
+    def _hinge_angle(self, x):
+        if self._fragment is not None and self._fragment.spin_fixed:
+            return 0.0
+        return float(x[0]) if self.max_hinge_deg else 0.0
 
     def _apply_state(self, x: np.ndarray) -> np.ndarray:
         """
-        x[0] = rigid-body rotation angle in degrees.
+        A fixed hinge leaves only the slide in x. Otherwise x[0] is the angle in degrees.
         x[1:] = anchor radial distances, only for angular_radial_free mode.
         """
         coords = self._ref.copy()
+
+        if self._fragment is not None:
+            coords[self._rot_idx] = self._fragment.coordinates(x)
+            return coords
+
+        if self._pose is not None:
+            coords[self._rot_idx] = self._pose.apply(self._hinge_angle(x), x[-1])
+            return coords
 
         if self.lock_mode == "angular_radial_free":
             for k, atom_idx in enumerate(self.anchor_atoms):
@@ -1524,50 +1587,46 @@ class RigidBodyAnchorOptimiser:
 
         return coords
 
+    def _predict_pcs(self, coords):
+        observed = coords[self.obs_atoms]
+        if not self.fit_dchi_ax:
+            return calc_pcs(observed, self.metal, self.dchi_ax, self.dchi_rh, self.euler_zyz), None
+
+        axial = calc_pcs(observed, self.metal, 1.0, 0.0, self.euler_zyz)
+        rhombic = (calc_pcs(observed, self.metal, 0.0, self.dchi_rh, self.euler_zyz)
+                   if self.dchi_rh else 0.0)
+        sensitivity = float(axial @ axial)
+        if sensitivity <= 1e-30:
+            return self.dchi_ax * axial + rhombic, None
+        fitted = float(axial @ (self.obs_pcs - rhombic)) / sensitivity
+        return fitted * axial + rhombic, fitted
+
     def _cost(self, x: np.ndarray) -> float:
         coords = self._apply_state(x)
+        pcs_pred, _ = self._predict_pcs(coords)
+        return self._cost_terms(coords, pcs_pred - self.obs_pcs)["total"]
 
-        pcs_pred = calc_pcs(
-            coords[self.obs_atoms],
-            self.metal,
-            self.dchi_ax,
-            self.dchi_rh,
-            self.euler_zyz,
-        )
-        resid = pcs_pred - self.obs_pcs
-        cost = float(np.dot(resid, resid))
-
-        cost += clash_penalty(coords, self.mol.elements, self._bonded13)
-
-        if self.metal_idx is not None:
-            cost += coordination_penalty(
-                coords,
-                self.mol.elements,
-                self.metal_idx,
-                self.coordination_config,
-            )
-
+    def _cost_terms(self, coords, resid):
+        pcs = float(np.dot(resid, resid))
+        clash = clash_penalty(coords, self.mol.elements, self._bonded13)
+        coordination = coordination_penalty(
+            coords, self.mol.elements, self.metal_idx, self.coordination_config)
+        angular = 0.0
         if self.lock_mode in ("angular_only", "angular_radial_free"):
-            cost += angular_fixed_penalty(
-                coords,
-                self._anchor_unit_ref,
-                self.anchor_atoms,
-                coords[self.metal_idx],
-            )
+            angular = angular_fixed_penalty(
+                coords, self._anchor_unit_ref, self.anchor_atoms, coords[self.metal_idx])
+        terms = dict(pcs=pcs, clash=clash, coordination=coordination, angular=angular,
+                     total=pcs + clash + coordination + angular)
+        if self.lock_mode == "angular_radial_free":
+            terms["restraint"] = self._geometry.restraint_cost(coords) if self.geometry_restraints else 0.0
+            terms["total"] += terms["restraint"]
+        return terms
 
-        return cost
-
-    def _make_result(self, x_opt: np.ndarray) -> dict:
+    def _make_result(self, x_opt: np.ndarray, n_parameters: int) -> dict:
         """Build a full result dict for one rigid-body candidate."""
         coords_opt = self._apply_state(x_opt)
 
-        pcs_pred = calc_pcs(
-            coords_opt[self.obs_atoms],
-            self.metal,
-            self.dchi_ax,
-            self.dchi_rh,
-            self.euler_zyz,
-        )
+        pcs_pred, fitted_ax = self._predict_pcs(coords_opt)
         resid_v = pcs_pred - self.obs_pcs
 
         rmsd = float(np.sqrt(np.mean(resid_v ** 2)))
@@ -1614,7 +1673,13 @@ class RigidBodyAnchorOptimiser:
 
             anchor_radial_change.append(r_now - self._anchor_radii_ref[k])
 
-        if has_radial:
+        if self._pose is not None:
+            axis_final = _rotation_axis_from_anchors(coords_opt, self._origin, self.anchor_atoms, "connecting")
+            anchor_radii_opt = np.linalg.norm(coords_opt[self.anchor_atoms] - self._origin, axis=1)
+        elif self._fragment is not None:
+            axis_final = self._axis.copy()
+            anchor_radii_opt = np.linalg.norm(coords_opt[self.anchor_atoms] - self._origin, axis=1)
+        elif has_radial:
             axis_final = _rotation_axis_from_anchors(
                 coords_opt,
                 self._origin,
@@ -1657,10 +1722,25 @@ class RigidBodyAnchorOptimiser:
 
         return dict(
             mode="rigid",
+            geometry=self._geometry.diagnostics(coords_opt, self.mol.elements),
+            observed_radius_changes=(np.linalg.norm(coords_opt[self.obs_atoms] - self.metal, axis=1)
+                                     - np.linalg.norm(self._ref[self.obs_atoms] - self.metal, axis=1)),
             coords_opt=coords_opt,
 
+            **(dict(max_shift=self.max_shift, radial_bounds_rel=self.radial_bounds_rel,
+                    fragment_dofs=list(self._fragment.dofs), spin_fixed=bool(self._fragment.spin_fixed),
+                    tilt_deg=float(x_opt[-1]) if self.max_tilt_deg else 0., max_tilt_deg=self.max_tilt_deg,
+                    fragment_indices=self._fragment.indices, radial_direction=self._fragment.radial.copy())
+               if self._fragment is not None else {}),
             # Rigid-body variables
-            angle_opt=float(x_opt[0]),
+            angle_opt=self._hinge_angle(x_opt),
+            n_observations=len(self.obs_atoms),
+            n_parameters=n_parameters + int(fitted_ax is not None),
+            cost_terms=self._cost_terms(coords_opt, resid_v),
+            **({"geometry_restraints": self.geometry_restraints} if has_radial else {}),
+            **(dict(max_hinge_deg=self.max_hinge_deg, fit_dchi_ax=self.fit_dchi_ax,
+                    dchi_ax_input=self.dchi_ax, dchi_ax_fitted=fitted_ax)
+               if self._pose is not None else {}),
             x_opt=x_opt.copy(),
             axis=self._axis.copy(),
             axis_final=axis_final.copy(),
@@ -1693,6 +1773,25 @@ class RigidBodyAnchorOptimiser:
             coordination_config=self.coordination_config,
         )
 
+    def _profile(self, parameter, candidate, bounds):
+        index = 0 if parameter == "hinge" else len(bounds) - 1
+        values, costs, poses = scan_rigid_profile(self._cost, candidate["x_opt"], bounds, index)
+        best = int(np.argmin(costs))
+        coords = self._apply_state(poses[best])
+        prediction, fitted = self._predict_pcs(coords)
+        residual = prediction - self.obs_pcs
+        n_params = sum(lo != hi for lo, hi in bounds) + int(fitted is not None)
+        dof = int(len(self.obs_pcs) - n_params)
+        cutoff = float(costs[best] + residual @ residual / dof) if dof > 0 else None
+        unit = "°" if parameter == "hinge" else "Å"
+        if parameter == "slide" and len(self.anchor_atoms) == 2:
+            unit = "rad"
+        return dict(parameter=parameter, unit=unit, values=values.tolist(), costs=costs.tolist(),
+                    dof=dof, cutoff=cutoff, intervals=profile_intervals(values, costs, cutoff)
+                    if cutoff is not None else [], periodic=parameter == "hinge" and self.max_hinge_deg == 180,
+                    lower_edge=bool(costs[0] <= cutoff) if cutoff is not None else None,
+                    upper_edge=bool(costs[-1] <= cutoff) if cutoff is not None else None)
+
     def run(
         self,
         n_starts: int = 72,
@@ -1700,6 +1799,7 @@ class RigidBodyAnchorOptimiser:
         n_candidates: int = 5,
         dedup_tol_deg: float = 5.0,
         return_mode: str = "top_n",
+        profile: str = "off",
     ) -> dict:
         """
         Run rigid-body optimisation.
@@ -1713,9 +1813,19 @@ class RigidBodyAnchorOptimiser:
 
         self.candidates is populated in the same style as ConformerOptimiser.
         """
+        if profile != "off":
+            if self._pose is None or profile not in ("slide", "hinge"):
+                raise ValueError("Choose a hinge or slide profile in angular_radial_rigid mode.")
+            if profile == "hinge" and not self.max_hinge_deg:
+                raise ValueError("Hinge profiling requires a nonzero hinge limit.")
+            if profile == "slide" and self._pose.bounds[0] == self._pose.bounds[1]:
+                raise ValueError("The slide is fixed by the anchor bounds.")
         n_anchors = len(self.anchor_atoms)
         has_radial = self.lock_mode == "angular_radial_free"
-        n_params = 1 + (n_anchors if has_radial else 0)
+        n_params = (1 + int(self.max_hinge_deg > 0)) if self._pose is not None else 1 + (n_anchors if has_radial else 0)
+
+        if self._fragment is not None:
+            n_params = len(self._fragment.dofs)
 
         n_starts = max(6, int(n_starts))
         n_candidates = max(1, int(n_candidates))
@@ -1724,12 +1834,19 @@ class RigidBodyAnchorOptimiser:
 
         # Initial vector
         x_init = np.zeros(n_params, dtype=float)
-        if has_radial:
+        if self._pose is not None:
+            x_init[-1] = np.clip(self._pose.initial, *self._pose.bounds)
+        elif has_radial:
             x_init[1:] = self._anchor_radii_ref
 
         # Bounds
-        bounds: List[Tuple[float, float]] = [(-180.0, 180.0)]
-        if has_radial:
+        bounds = [(-self.max_hinge_deg, self.max_hinge_deg)] if self.max_hinge_deg else []
+        if self._pose is not None:
+            bounds.append(self._pose.bounds)
+        elif self._fragment is not None:
+            limits = dict(spin=180., axial=self.max_shift, radial=self.max_shift, tilt=self.max_tilt_deg)
+            bounds = [(-limits[name], limits[name]) for name in self._fragment.dofs]
+        elif has_radial:
             lo_rel, hi_rel = self.radial_bounds_rel
             for r0 in self._anchor_radii_ref:
                 bounds.append((max(float(lo_rel) * r0, 0.5), float(hi_rel) * r0))
@@ -1755,10 +1872,19 @@ class RigidBodyAnchorOptimiser:
         if local_only:
             grid_results.append((self._cost(x_init), x_init.copy()))
         else:
-            for k in range(n_starts):
-                angle = -180.0 + 360.0 * k / n_starts
+            grid_index = 0
+            if self._fragment is not None and self._fragment.spin_fixed:
+                grid_index = self._fragment.dofs.index("tilt")
+                grid = np.unique(np.r_[0., np.linspace(*bounds[grid_index], n_starts)])
+            elif self.max_hinge_deg == 0:
+                grid = np.linspace(*self._pose.bounds, n_starts)
+            elif self.max_hinge_deg < 180:
+                grid = np.linspace(-self.max_hinge_deg, self.max_hinge_deg, n_starts)
+            else:
+                grid = (-180.0 + 360.0 * k / n_starts for k in range(n_starts))
+            for value0 in grid:
                 x_test = x_init.copy()
-                x_test[0] = angle
+                x_test[grid_index] = value0
 
                 value = self._cost(x_test)
                 grid_results.append((value, x_test.copy()))
@@ -1768,7 +1894,7 @@ class RigidBodyAnchorOptimiser:
             if self.progress_cb and grid_results:
                 best_val, best_x = grid_results[0]
                 self.progress_cb(
-                    f"  Grid scan done: best initial φ ≈ {best_x[0]:+.1f}° "
+                    f"  Grid scan done: best initial φ ≈ {self._hinge_angle(best_x):+.1f}° "
                     f"(cost={best_val:.4f})"
                 )
 
@@ -1785,12 +1911,19 @@ class RigidBodyAnchorOptimiser:
         # Stage 2: local-refine each starting point independently.
         if self.progress_cb:
             self.progress_cb(
-                f"Stage 2 – L-BFGS-B local refinement "
+                f"Stage 2 – {'SLSQP' if self._fragment is not None else 'L-BFGS-B'} local refinement "
                 f"from {len(starts)} rigid-body start(s)…"
             )
 
         candidates_raw = []
         for s in starts:
+            if self._fragment is not None:
+                fit = minimize(self._cost, s, method="SLSQP", bounds=bounds,
+                               constraints={"type": "ineq", "fun": self._fragment.anchor_margins},
+                               options={"maxiter": 800, "ftol": 1e-12})
+                if fit.success and np.min(self._fragment.anchor_margins(fit.x)) >= -1e-8:
+                    candidates_raw.append((float(fit.fun), fit.x.copy()))
+                continue
             r = minimize(
                 self._cost,
                 s,
@@ -1800,15 +1933,21 @@ class RigidBodyAnchorOptimiser:
             )
             candidates_raw.append((float(r.fun), r.x.copy()))
 
+        if not candidates_raw:
+            raise ValueError("No converged fragment pose within the anchor and translation bounds.")
         # Sort by final cost, deduplicate near-identical periodic φ solutions.
         candidates_raw.sort(key=lambda t: t[0])
         candidates_raw = _deduplicate_rigid_candidates(
             candidates_raw,
             tol_deg=dedup_tol_deg,
+            pose=self._pose,
+            fragment=self._fragment,
+            fixed_hinge=self.max_hinge_deg == 0 or (self._fragment is not None and self._fragment.spin_fixed),
         )
         candidates_raw = candidates_raw[:n_candidates]
 
-        self.candidates = [self._make_result(x) for _, x in candidates_raw]
+        n_parameters = sum(lower != upper for lower, upper in bounds)
+        self.candidates = [self._make_result(x, int(n_parameters)) for _, x in candidates_raw]
 
         if return_mode == "best":
             self.candidates = self.candidates[:1]
@@ -1822,6 +1961,11 @@ class RigidBodyAnchorOptimiser:
                 f"candidates={len(self.candidates)}"
             )
 
+        if profile != "off":
+            if self.progress_cb:
+                self.progress_cb(f"Scanning the {profile} profile for the best candidate…")
+            best = self.candidates[0]
+            best["profile"] = self._profile(profile, best, bounds)
         # Primary return = best candidate, matching ConformerOptimiser.
         return self.candidates[0]
 
@@ -1912,6 +2056,9 @@ def _angle_delta_deg(a: float, b: float) -> float:
 def _deduplicate_rigid_candidates(
     candidates: list,
     tol_deg: float = 5.0,
+    pose=None,
+    fixed_hinge=False,
+    fragment=None,
 ) -> list:
     """
     Remove rigid-body candidates with nearly identical rotation angles.
@@ -1920,12 +2067,21 @@ def _deduplicate_rigid_candidates(
     """
     kept = []
     for cost, x in candidates:
-        phi = float(x[0])
+        phi = 0.0 if fixed_hinge else float(x[0])
         duplicate = False
 
         for _, kept_x in kept:
-            kept_phi = float(kept_x[0])
+            kept_phi = 0.0 if fixed_hinge else float(kept_x[0])
             if abs(_angle_delta_deg(phi, kept_phi)) <= tol_deg:
+                if fragment is not None:
+                    delta = fragment.coordinates(x) - fragment.coordinates(kept_x)
+                    if np.max(np.linalg.norm(delta, axis=1)) > 1e-3:
+                        continue
+                if pose is not None:
+                    # Equal hinge angles may describe different radial solutions.
+                    delta = pose.apply(phi, x[-1]) - pose.apply(kept_phi, kept_x[-1])
+                    if np.max(np.linalg.norm(delta, axis=1)) > 1e-3:
+                        continue
                 duplicate = True
                 break
 
@@ -2025,6 +2181,77 @@ def format_rigid_body_report(result: dict, mol: Molecule,
         f"  Max anchor drift        : {result.get('anchor_drift', 0.0):.4f} Å",
         f"  Max angular drift       : {result.get('max_angular_dev_deg', 0.0):.4f}°",
     ]
+
+    if result.get("lock_mode") == "rigid_fragment":
+        names = result.get("fragment_dofs", ["spin", "axial", "radial"])
+        params = dict(zip(names, result["x_opt"]))
+        axial, radial = params["axial"], params["radial"]
+        lines.append(f"  Fitted fragment DOFs    : {', '.join(names)}")
+        tilt = result.get("tilt_deg", 0.)
+        lines.append(f"  Tilt / limit            : {tilt:+.5f}° / ±{result.get('max_tilt_deg', 0.):g}°")
+        if result.get("spin_fixed"):
+            lines.append("  Spin fixed at 0° (PCS invariant about the tensor axis).")
+        lo, hi = result["radial_bounds_rel"]
+        lines += [f"  Axial / radial shift    : {axial:+.5f} / {radial:+.5f} Å",
+                  f"  Shift limit per axis    : ±{result['max_shift']:g} Å",
+                  f"  Anchor radius limits    : {lo:g}–{hi:g} × reference",
+                  f"  Moving fragment         : {len(result['fragment_indices'])} atoms"]
+    if "max_hinge_deg" in result:
+        lines.append(f"  Maximum |hinge angle|   : {result['max_hinge_deg']:g}°")
+    if "profile" in result:
+        scan = result["profile"]
+        lines += ["", f"  {scan['parameter'].upper()} PROFILE ({scan['unit']})",
+                  f"  Residual degrees of freedom: {scan['dof']}"]
+        if scan["cutoff"] is None:
+            lines.append("  Approximate interval and edge status unavailable (residual df ≤ 0).")
+        else:
+            ranges = ", ".join(f"[{lo:.6g}, {hi:.6g}]" for lo, hi in scan["intervals"])
+            lines.append(f"  Approx. 1σ range: {ranges} {scan['unit']}")
+            edges = [side for side in ("lower", "upper") if scan[f"{side}_edge"]]
+            lines.append(f"  Scan edges reached: {', '.join(edges) or 'none'}")
+            lines.append(f"  Total cost cutoff (min + PCS SSE / df): {scan['cutoff']:.8g}")
+            if scan["periodic"]:
+                lines.append("  The two scan edges represent the same hinge orientation.")
+    if "dchi_ax_input" in result:
+        fitted = result["dchi_ax_fitted"]
+        if fitted is not None:
+            fitted_text = f"{fitted:.8g}"
+        elif result["fit_dchi_ax"]:
+            fitted_text = "undetermined (input used)"
+        else:
+            fitted_text = "off (input fixed)"
+        lines.append(f"  Δχ_ax input / fitted    : {result['dchi_ax_input']:.8g} / {fitted_text} (10⁻³² m³)")
+    if "cost_terms" in result:
+        terms = result["cost_terms"]
+        lines += [
+            f"  PCS observations        : {result['n_observations']}",
+            f"  Fitted variables        : {result['n_parameters']}",
+            "", "  OBJECTIVE CONTRIBUTIONS",
+            f"  PCS residual sum squares: {terms['pcs']:.8g}",
+            f"  Steric clash penalty    : {terms['clash']:.8g}",
+            f"  Coordination penalty    : {terms['coordination']:.8g}",
+            f"  Angular penalty         : {terms['angular']:.8g}",
+        ]
+        if "restraint" in terms:
+            status = "on" if result["geometry_restraints"] else "off"
+            lines.append(f"  Bond/angle restraint    : {terms['restraint']:.8g} ppm² ({status})")
+        lines.append(f"  Total objective         : {terms['total']:.8g}")
+
+    geometry = result.get("geometry")
+    if geometry is not None:
+        lines += ["", "  INTERNAL GEOMETRY (excluding the metal)"]
+        for kind, unit, suffix in (("bond", "Å", ""), ("angle", "°", "_deg")):
+            count = geometry[f"n_{kind}s"]
+            if not count:
+                lines.append(f"  {kind.capitalize()}s: none in the reference graph")
+                continue
+            worst, before, after = geometry[f"worst_{kind}"]
+            maximum = geometry[f"max_{kind}_dev{suffix}"]
+            rms = geometry[f"rms_{kind}_dev{suffix}"]
+            lines.append(f"  {kind.capitalize()}s ({count}): max |Δ|={maximum:.4f} {unit}, "
+                         f"RMS={rms:.4f} {unit}; worst {worst}: {before:.4f} → {after:.4f} {unit}")
+        for row, change in zip(result["per_atom"], result["observed_radius_changes"]):
+            lines.append(f"  Ref {row[0]+1} ({row[1]}): Δr from PCS centre = {change:+.4f} Å")
 
     radial_change = result.get("anchor_radial_change", None)
     if radial_change is not None and len(radial_change):
@@ -2166,6 +2393,12 @@ class ConformerSearchGUI:
         # Rigid-body options
         self._rb_axis_mode_var = tk.StringVar(value="bisector")
         self._rb_lock_mode_var = tk.StringVar(value="angular_radial_free")
+        self._rb_profile_var = tk.StringVar(value="off")
+        self._rb_tilt_var = tk.StringVar(value="0")
+        self._rb_shift_var = tk.StringVar(value="0.3")
+        self._rb_restraints_var = tk.BooleanVar(value=False)
+        self._rb_fit_ax_var = tk.BooleanVar(value=False)
+        self._rb_max_hinge_var = tk.StringVar(value="180")
         self._rb_grid_var = tk.StringVar(value="72")
         self._rb_bounds_lo_var = tk.StringVar(value="0.8")
         self._rb_bounds_hi_var = tk.StringVar(value="1.2")
@@ -2744,19 +2977,20 @@ class ConformerSearchGUI:
         rb_row1.pack(fill="x", pady=(2, 2))
 
         ttk.Label(rb_row1, text="Axis mode:").pack(side="left")
-        ttk.Combobox(
+        self._rb_axis_combo = ttk.Combobox(
             rb_row1,
             textvariable=self._rb_axis_mode_var,
             values=("bisector", "first", "connecting"),
             width=14,
             state="readonly",
-        ).pack(side="left", padx=(6, 16))
+        )
+        self._rb_axis_combo.pack(side="left", padx=(6, 16))
 
         ttk.Label(rb_row1, text="Lock mode:").pack(side="left")
         ttk.Combobox(
             rb_row1,
             textvariable=self._rb_lock_mode_var,
-            values=("rigid_with_axis", "angular_only", "angular_radial_free"),
+            values=RIGID_LOCK_MODES,
             width=22,
             state="readonly",
         ).pack(side="left", padx=(6, 16))
@@ -2796,6 +3030,25 @@ class ConformerSearchGUI:
             style=ui_label_style(self._rb_bounds_frame, "muted"),
         ).pack(side="left")
 
+        self._rb_shift_frame = ttk.Frame(self._rb_options_frame)
+        ttk.Label(self._rb_shift_frame, text="Maximum axial / radial shift (Å):").pack(side="left")
+        ttk.Entry(self._rb_shift_frame, textvariable=self._rb_shift_var, width=6).pack(side="left", padx=6)
+        ttk.Label(self._rb_shift_frame, text="Maximum tilt (°, 0 = off):").pack(side="left")
+        ttk.Entry(self._rb_shift_frame, textvariable=self._rb_tilt_var, width=6).pack(side="left", padx=6)
+        self._rb_restraints_check = ttk.Checkbutton(
+            self._rb_options_frame, text="Restrain bond lengths and angles",
+            variable=self._rb_restraints_var)
+        self._rb_hinge_frame = ttk.Frame(self._rb_options_frame)
+        ttk.Label(self._rb_hinge_frame, text="Maximum |hinge angle| (°):").pack(side="left")
+        ttk.Entry(self._rb_hinge_frame, textvariable=self._rb_max_hinge_var,
+                  width=6).pack(side="left", padx=6)
+
+        ttk.Checkbutton(self._rb_hinge_frame, text="Fit Δχ_ax",
+                        variable=self._rb_fit_ax_var).pack(side="left", padx=6)
+
+        ttk.Label(self._rb_hinge_frame, text="Profile scan:").pack(side="left", padx=(8, 2))
+        ttk.Combobox(self._rb_hinge_frame, textvariable=self._rb_profile_var,
+                     values=("off", "hinge", "slide"), width=7, state="readonly").pack(side="left")
         self._rb_lock_mode_var.trace_add("write", lambda *_: self._on_search_mode_change())
         self._on_search_mode_change()
 
@@ -3374,10 +3627,24 @@ class ConformerSearchGUI:
             self._rb_options_frame.pack_forget()
 
         if hasattr(self, "_rb_bounds_frame"):
-            if mode == "rigid" and self._rb_lock_mode_var.get() == "angular_radial_free":
+            self._rb_axis_combo.configure(
+                state="disabled" if self._rb_lock_mode_var.get() == "angular_radial_rigid" else "readonly")
+            if mode == "rigid" and self._rb_lock_mode_var.get() in ("angular_radial_free", "angular_radial_rigid", "rigid_fragment"):
                 self._rb_bounds_frame.pack(fill="x", pady=(4, 0))
             else:
                 self._rb_bounds_frame.pack_forget()
+            if mode == "rigid" and self._rb_lock_mode_var.get() == "angular_radial_rigid":
+                self._rb_hinge_frame.pack(fill="x", pady=(4, 0))
+            else:
+                self._rb_hinge_frame.pack_forget()
+            if mode == "rigid" and self._rb_lock_mode_var.get() == "angular_radial_free":
+                self._rb_restraints_check.pack(anchor="w", pady=(4, 0))
+            else:
+                self._rb_restraints_check.pack_forget()
+            if mode == "rigid" and self._rb_lock_mode_var.get() == "rigid_fragment":
+                self._rb_shift_frame.pack(fill="x", pady=(4, 0))
+            else:
+                self._rb_shift_frame.pack_forget()
         self._notify_presentation_state()
 
     def _detect_all(self):
@@ -3746,6 +4013,42 @@ class ConformerSearchGUI:
             axis_mode = self._rb_axis_mode_var.get().strip().lower()
             lock_mode = self._rb_lock_mode_var.get().strip().lower()
 
+            max_tilt = 0.0
+            max_shift = 0.3
+            if lock_mode == "rigid_fragment":
+                try:
+                    max_shift = float(self._rb_shift_var.get())
+                    if not np.isfinite(max_shift) or max_shift <= 0:
+                        raise ValueError
+                except ValueError:
+                    self._set_running_state(False, "Invalid fragment shift.")
+                    messagebox.showwarning("Fragment shift", "Enter a finite positive shift in Å.")
+                    return
+                try:
+                    max_tilt = float(self._rb_tilt_var.get())
+                    if not 0 <= max_tilt <= 180:
+                        raise ValueError
+                except ValueError:
+                    self._set_running_state(False, "Invalid fragment tilt.")
+                    messagebox.showwarning("Fragment tilt", "Enter a tilt limit from 0 to 180 degrees.")
+                    return
+            restraints = lock_mode == "angular_radial_free" and self._rb_restraints_var.get()
+            fit_ax = lock_mode == "angular_radial_rigid" and self._rb_fit_ax_var.get()
+            profile = self._rb_profile_var.get() if lock_mode == "angular_radial_rigid" else "off"
+            max_hinge = 180.0
+            if lock_mode == "angular_radial_rigid":
+                try:
+                    max_hinge = float(self._rb_max_hinge_var.get())
+                    if not 0 <= max_hinge <= 180:
+                        raise ValueError
+                except ValueError:
+                    self._set_running_state(False, "Invalid hinge limit.")
+                    messagebox.showwarning("Hinge limit", "Enter an angle from 0 to 180 degrees.")
+                    return
+            if profile == "hinge" and not max_hinge:
+                self._set_running_state(False, "Hinge angle is fixed.")
+                messagebox.showwarning("Profile scan", "Choose slide or set a nonzero hinge limit.")
+                return
             try:
                 rb_lo = float(self._rb_bounds_lo_var.get())
                 rb_hi = float(self._rb_bounds_hi_var.get())
@@ -3753,11 +4056,22 @@ class ConformerSearchGUI:
                     raise ValueError
                 radial_bounds = (rb_lo, rb_hi)
             except ValueError:
+                if lock_mode in ("angular_radial_rigid", "rigid_fragment"):
+                    self._set_running_state(False, "Invalid radial bounds.")
+                    messagebox.showwarning("Radial bounds", "Enter finite bounds with 0 < lower < upper.")
+                    return
                 radial_bounds = (0.8, 1.2)
             if recorded_run:
                 recorded_run["inputs"]["effective_parameters"].update(
                     grid_n=grid_n, axis_mode=axis_mode, lock_mode=lock_mode,
                     radial_bounds=list(radial_bounds))
+                if lock_mode == "rigid_fragment":
+                    recorded_run["inputs"]["effective_parameters"].update(max_shift=max_shift, max_tilt_deg=max_tilt)
+                if lock_mode == "angular_radial_free":
+                    recorded_run["inputs"]["effective_parameters"]["geometry_restraints"] = restraints
+                if lock_mode == "angular_radial_rigid":
+                    recorded_run["inputs"]["effective_parameters"].update(
+                        max_hinge_deg=max_hinge, fit_dchi_ax=fit_ax, profile=profile)
 
             def _run_rigid():
                 try:
@@ -3774,12 +4088,16 @@ class ConformerSearchGUI:
                         euler_zyz=euler,
                         lock_mode=lock_mode,
                         radial_bounds_rel=radial_bounds,
+                        max_hinge_deg=max_hinge,
+                        fit_dchi_ax=fit_ax,
+                        geometry_restraints=restraints,
+                        max_shift=max_shift, max_tilt_deg=max_tilt,
                         progress_cb=_progress,
                         coordination_config=None,  # future: pass loaded JSON/settings dict here
                     )
 
                     result = opt.run(
-                        n_starts=grid_n,
+                        n_starts=grid_n, profile=profile,
                         n_candidates=n_candidates,
                         dedup_tol_deg=dedup_tol_deg,
                         return_mode=output_mode,
@@ -4584,8 +4902,20 @@ class ConformerSearchGUI:
         res = np.array([p[4] for p in per])
         lbl = [f"{p[0] + 1}{p[1]}" for p in per]
 
-        fig = plt.Figure(figsize=(10, 4.5), dpi=120)
-        gs = GridSpec(1, 2, figure=fig, wspace=0.42)
+        scan = self.result.get("profile")
+        fig = plt.Figure(figsize=(10, 7 if scan else 4.5), dpi=120,
+                         constrained_layout=bool(scan))
+        gs = GridSpec(2 if scan else 1, 2, figure=fig, wspace=0.42, hspace=0.55)
+        if scan:
+            ax = fig.add_subplot(gs[1, :])
+            ax.plot(scan["values"], scan["costs"])
+            if scan["cutoff"] is not None:
+                ax.axhline(scan["cutoff"], color="gray", linestyle="--", label="Approx. 1σ cutoff")
+                for low, high in scan["intervals"]:
+                    ax.axvspan(low, high, alpha=0.15)
+                ax.legend()
+            ax.set(xlabel=f"{scan['parameter'].capitalize()} [{scan['unit']}]", ylabel="Total cost",
+                   title=f"Profile scan (residual df = {scan['dof']})")
 
         ax1 = fig.add_subplot(gs[0, 0])
         vl = min(exp.min(), pred.min()) * 1.12 - 0.05
@@ -4617,11 +4947,12 @@ class ConformerSearchGUI:
         ax2.set_title("Residuals", fontsize=self.fonts.get("plot_label", 9))
 
         fig.suptitle("Conformer search – PCS fit", fontsize=self.fonts.get("plot_title", 10))
-        fig.tight_layout()
+        if not scan:
+            fig.tight_layout()
 
         win = tk.Toplevel(self.root)
         win.title("Correlation plot")
-        win.geometry("980x520")
+        win.geometry("980x760" if scan else "980x520")
 
         canvas = FigureCanvasTkAgg(fig, master=win)
         canvas.get_tk_widget().pack(fill="both", expand=True)
@@ -4711,24 +5042,6 @@ def cli_main():
         default="angular",
         help="Fixed-atom constraint model in dihedral mode.",
     )
-    parser.add_argument(
-        "--n-candidates",
-        type=int,
-        default=5,
-        help="Number of final conformer candidates to keep in dihedral mode.",
-    )
-    parser.add_argument(
-        "--dedup-tol",
-        type=float,
-        default=5.0,
-        help="Angular tolerance in degrees for candidate deduplication.",
-    )
-    parser.add_argument(
-        "--best-only",
-        action="store_true",
-        help="Return only the best dihedral candidate.",
-    )
-
     # ── Rigid-body mode options ──────────────────────────────────────────────
     parser.add_argument(
         "--rigid-body",
@@ -4746,13 +5059,15 @@ def cli_main():
     )
     parser.add_argument(
         "--lock-mode",
-        choices=("rigid_with_axis", "angular_only", "angular_radial_free"),
+        choices=RIGID_LOCK_MODES,
         default="angular_radial_free",
         help=(
             "Anchor locking strategy in rigid-body mode. "
             "rigid_with_axis: anchors rotate with the fragment. "
             "angular_only: anchors stay Cartesian-fixed. "
-            "angular_radial_free: anchor directions are fixed, but radial distances are fitted."
+            "angular_radial_free: anchor directions are fixed, but radial distances are fitted. "
+            "angular_radial_rigid: move a bonded fragment on one or two anchor rays. "
+            "rigid_fragment: spin and translate a connected fragment."
         ),
     )
     parser.add_argument(
@@ -4761,6 +5076,18 @@ def cli_main():
         default=72,
         help="Number of grid-scan starting angles in rigid-body mode.",
     )
+    parser.add_argument("--profile", choices=("off", "hinge", "slide"), default="off",
+                        help="Profile the best angular_radial_rigid fit and print its cost curve.")
+    parser.add_argument("--max-tilt", type=float, default=0.0, metavar="DEG",
+                        help="Maximum absolute rigid_fragment tilt, in degrees (0 = off).")
+    parser.add_argument("--max-shift", type=float, default=0.3,
+                        help="Maximum absolute axial and radial shifts in Å for rigid_fragment.")
+    parser.add_argument("--geometry-restraints", action="store_true",
+                        help="Restrain non-metal bond lengths and angles in angular_radial_free mode.")
+    parser.add_argument("--fit-dchi-ax", action="store_true",
+                        help="Fit axial susceptibility at each angular_radial_rigid pose.")
+    parser.add_argument("--max-hinge", type=float, default=180.0, metavar="DEG",
+                        help="Maximum absolute hinge angle for angular_radial_rigid (0–180 degrees).")
     parser.add_argument(
         "--radial-bounds",
         type=float,
@@ -4768,7 +5095,7 @@ def cli_main():
         default=[0.8, 1.2],
         metavar=("LO_REL", "HI_REL"),
         help=(
-            "Relative radial bounds for anchor distances in angular_radial_free mode. "
+            "Relative metal–anchor distance bounds for modes with variable anchor radii. "
             "Default 0.8 1.2 means 80–120%% of the initial metal-anchor distance."
         ),
     )
@@ -4791,6 +5118,16 @@ def cli_main():
     )
 
     args = parser.parse_args()
+    if not 0 <= args.max_tilt <= 180 or (args.max_tilt and not (args.rigid_body and args.lock_mode == "rigid_fragment")):
+        parser.error("--max-tilt requires rigid_fragment mode and a limit between 0 and 180 degrees.")
+    if args.profile != "off" and not (args.rigid_body and args.lock_mode == "angular_radial_rigid"):
+        parser.error("--profile requires --rigid-body --lock-mode angular_radial_rigid.")
+    if args.profile == "hinge" and args.max_hinge == 0:
+        parser.error("Hinge profiling requires a nonzero hinge limit.")
+    if args.geometry_restraints and not (args.rigid_body and args.lock_mode == "angular_radial_free"):
+        parser.error("--geometry-restraints requires --rigid-body --lock-mode angular_radial_free.")
+    if args.fit_dchi_ax and not (args.rigid_body and args.lock_mode == "angular_radial_rigid"):
+        parser.error("--fit-dchi-ax requires --rigid-body --lock-mode angular_radial_rigid.")
 
     # ── Load structure ───────────────────────────────────────────────────────
     print(f"Loading: {args.xyz}")
@@ -4838,6 +5175,8 @@ def cli_main():
                 "Example: --metal 1 --fix 12 18 --rigid-body"
             )
 
+        if args.lock_mode == "angular_radial_rigid" and not 0 <= args.max_hinge <= 180:
+            parser.error("--max-hinge must be between 0 and 180 degrees.")
         lo_rel, hi_rel = args.radial_bounds
         if lo_rel <= 0 or hi_rel <= lo_rel:
             raise SystemExit(
@@ -4852,7 +5191,7 @@ def cli_main():
             "  anchors     : "
             + ", ".join(f"{i + 1}({elements[i]})" for i in anchor_atoms)
         )
-        if args.lock_mode == "angular_radial_free":
+        if args.lock_mode in ("angular_radial_free", "angular_radial_rigid", "rigid_fragment"):
             print(f"  radial bounds: {lo_rel:.3f}–{hi_rel:.3f} × initial distance")
 
         opt = RigidBodyAnchorOptimiser(
@@ -4868,6 +5207,10 @@ def cli_main():
             euler_zyz=euler,
             lock_mode=args.lock_mode,
             radial_bounds_rel=(lo_rel, hi_rel),
+            max_hinge_deg=args.max_hinge,
+            fit_dchi_ax=args.fit_dchi_ax,
+            geometry_restraints=args.geometry_restraints,
+            max_shift=args.max_shift, max_tilt_deg=args.max_tilt,
             progress_cb=print,
             coordination_config=None,
         )
@@ -4875,7 +5218,7 @@ def cli_main():
         return_mode = "best" if args.best_only else "top_n"
 
         result = opt.run(
-            n_starts=args.rb_grid,
+            n_starts=args.rb_grid, profile=args.profile,
             n_candidates=args.n_candidates,
             dedup_tol_deg=args.dedup_tol,
             return_mode=return_mode,
@@ -4888,6 +5231,11 @@ def cli_main():
             cand["mode"] = "rigid"
 
         print(format_rigid_body_report(candidates_out[0], mol))
+        if "profile" in result:
+            scan = result["profile"]
+            print(f"{scan['parameter']} [{scan['unit']}]\tTotal cost")
+            for value, cost in zip(scan["values"], scan["costs"]):
+                print(f"{value:.10g}\t{cost:.10g}")
 
         if len(candidates_out) > 1:
             print("\nRigid-body candidates:")

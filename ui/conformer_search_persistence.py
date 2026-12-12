@@ -13,7 +13,7 @@ CONTROL_NAMES = ("_metal_idx_var", "_mx_var", "_my_var", "_mz_var", "_dchi_ax_va
     "_constraint_mode_var", "_anchor_mode_var", "_use_global_var", "_de_maxiter_var",
     "_de_popsize_var", "_opt_level_var", "_output_mode_var", "_n_candidates_var",
     "_dedup_tol_var", "_rb_axis_mode_var", "_rb_lock_mode_var", "_rb_grid_var",
-    "_rb_bounds_lo_var", "_rb_bounds_hi_var")
+    "_rb_bounds_lo_var", "_rb_bounds_hi_var", "_rb_max_hinge_var", "_rb_fit_ax_var", "_rb_profile_var", "_rb_restraints_var", "_rb_shift_var", "_rb_tilt_var")
 
 
 def host_context(state):
@@ -146,13 +146,23 @@ class ConformerSearchProjectAdapter:
                   "_ea_var", "_eb_var", "_eg_var", "_search_mode_var"]
         fields += (["_constraint_mode_var", "_anchor_mode_var"] if inputs["controls"].get("_search_mode_var") == "dihedral"
                    else ["_rb_axis_mode_var", "_rb_lock_mode_var"])
-        if inputs["controls"].get("_rb_lock_mode_var") == "angular_radial_free" and inputs["controls"].get("_search_mode_var") == "rigid":
+        if inputs["controls"].get("_rb_lock_mode_var") in ("angular_radial_free", "angular_radial_rigid", "rigid_fragment") and inputs["controls"].get("_search_mode_var") == "rigid":
             fields += ["_rb_bounds_lo_var", "_rb_bounds_hi_var"]
+        saved = inputs["controls"]
+        if saved.get("_search_mode_var") == "rigid" and saved.get("_rb_lock_mode_var") == "angular_radial_rigid":
+            fields.extend(("_rb_max_hinge_var", "_rb_fit_ax_var"))
+            saved = {"_rb_max_hinge_var": "180", "_rb_fit_ax_var": False, **saved}
+        if saved.get("_search_mode_var") == "rigid" and saved.get("_rb_lock_mode_var") == "angular_radial_free":
+            fields.append("_rb_restraints_var")
+            saved = {"_rb_restraints_var": False, **saved}
+        if saved.get("_search_mode_var") == "rigid" and saved.get("_rb_lock_mode_var") == "rigid_fragment":
+            fields.extend(("_rb_shift_var", "_rb_tilt_var"))
+            saved = {"_rb_tilt_var": "0", **saved}
         current = self.controls()
         for key in fields:
-            if key not in inputs["controls"]:
+            if key not in saved:
                 return False
-            old, new = inputs["controls"][key], current[key]
+            old, new = saved[key], current[key]
             try:
                 equal = math.isclose(float(old), float(new), rel_tol=1e-10, abs_tol=1e-7)
             except (TypeError, ValueError):
@@ -214,7 +224,7 @@ class ConformerSearchProjectAdapter:
                                bond_options=graph["bond_options"],
                                manual_add_bonds={tuple(b) for b in graph["manual_add"]},
                                manual_remove_bonds={tuple(b) for b in graph["manual_remove"]})
-            for name, value in record["controls"].items():
+            for name, value in {"_rb_tilt_var": "0", "_rb_shift_var": "0.3", "_rb_restraints_var": False, "_rb_profile_var": "off", "_rb_max_hinge_var": "180", "_rb_fit_ax_var": False, **record["controls"]}.items():
                 if name in CONTROL_NAMES:
                     getattr(app, name).set(value)
             app._on_search_mode_change()

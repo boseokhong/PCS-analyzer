@@ -111,7 +111,7 @@ nav:
 
   - Conformer Search:
       - Overview: conformer-search/overview.md
-      - One-Bond Search Tutorial: conformer-search/tutorial.md
+      - Conformer Search Tutorial: conformer-search/tutorial.md
       - Constraints: conformer-search/constraints.md
       - Optimization: conformer-search/optimization.md
 

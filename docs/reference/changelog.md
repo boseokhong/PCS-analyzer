@@ -1,26 +1,19 @@
 # Changelog
 
-The application version recorded by this repository is **PCS Analyzer 1.4.0**.
+The application version recorded by this repository is **PCS Analyzer 1.4.1**.
 The separate module versions are **PCS Workbench 0.1.1** and **NMR Workbench 0.1.0**.
 
 For published packages and release assets, use the
 [PCS Analyzer releases page](https://github.com/boseokhong/PCS-analyzer/releases).
 
-## PCS Workbench 0.1.1 — unreleased
+## 1.4.1
 
-- Added optional padding convergence checks and clearer recorded result conditions.
-- Added ORCA tensor transfer to the active Analyzer document, with review,
-  Undo/Redo and saved source information.
-- Expanded volume and surface export formats, including CUBE and NumPy, through
-  one **Export 3D data…** dialog with optional advanced settings.
-- Made before-padding normalization the default while retaining after-padding
-  and compatibility with older presets.
-- Corrected padded-grid coordinates and FFT handling. Recalculating older PDE
-  results can change numerical values; the point-dipole model is unchanged.
-- Improved input/result consistency, background work and dialog layouts.
+- Added `angular_radial_rigid` for a connected fragment that moves along one or two metal–anchor rays, and `rigid_fragment` for bounded translations, spin and optional tilt.
+- Added optional Δχ_ax fitting and hinge or slide profiles to `angular_radial_rigid`. Profile reports show residual degrees of freedom and which scan boundaries the approximate interval reaches.
+- Added optional bond-length and bond-angle restraints to `angular_radial_free`. Rigid-body reports now show changes in internal geometry, the number of observations and fitted variables, and separate objective contributions.
+- Fixed duplicate Conformer Search CLI argument registration. Existing search defaults are retained.
 
-See [PCS Workbench](../pcs-workbench/overview.md) for the updated workflow.
-These notes describe the current source; published assets are listed separately.
+Try the [rigid-body profile exercise](../conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor).
 
 ## 1.4.0
 
@@ -68,6 +61,21 @@ These notes describe the current source; published assets are listed separately.
 - Incorrect angular-drift summaries for fixed atoms at the metal centre
   in Conformer Search.
 - Bond tolerance having no effect in the PCS Field Viewer.
+
+### PCS Workbench 0.1.1
+
+- Added optional padding convergence checks and clearer recorded result conditions.
+- Added ORCA tensor transfer to the active Analyzer document, with review,
+  Undo/Redo and saved source information.
+- Expanded volume and surface export formats, including CUBE and NumPy, through
+  one **Export 3D data…** dialog with optional advanced settings.
+- Made before-padding normalization the default while retaining after-padding
+  and compatibility with older presets.
+- Corrected padded-grid coordinates and FFT handling. Recalculating older PDE
+  results can change numerical values; the point-dipole model is unchanged.
+- Improved input/result consistency, background work and dialog layouts.
+
+See [PCS Workbench](../pcs-workbench/overview.md) for the updated workflow.
 
 ## 1.3.4
 

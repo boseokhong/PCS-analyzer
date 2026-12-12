@@ -6,7 +6,7 @@ working structure while keeping search candidates and their recorded reports.
 **Revert** to the original structure remains a separate action; its own change can
 also be undone. The session history is not saved in project files.
 
-Conformer Search changes molecular coordinates to find structures whose calculated PCS values agree with the current experimental PCS data. It uses the current metal position, susceptibility tensor, and tensor orientation as fixed calculation inputs; it does **not** refit those quantities. The result is therefore a structural search under the supplied PCS model, not an alternative to [tensor fitting](../fitting/overview.md).
+Conformer Search changes molecular coordinates to find structures whose calculated PCS values agree with the current experimental PCS data. By default the metal position, tensor magnitudes and orientation are fixed. In `angular_radial_rigid`, **Fit Δχ_ax** estimates the axial magnitude at each trial structure. The rhombic magnitude and tensor orientation remain fixed. For independent tensor fitting, see [Fitting](../fitting/overview.md).
 
 The tool is available in the main analysis notebook as **🔍 Conformer Search**. Its embedded workflow has four tabs: **① Fixed atoms**, **② Rotatable bonds**, **③ Run & Options**, and **④ Results**.
 
@@ -22,11 +22,21 @@ Two separate choices define a search:
 | Choice | Options | Meaning |
 | --- | --- | --- |
 | **Search mode** | **Dihedral torsion search** | Varies selected rotatable-bond dihedral angles while preserving the bond lengths, bond angles, and ring geometry implied by the input structure. |
-|  | **Rigid-body anchor rotation** | Rotates a rigid molecular fragment around a metal-centred axis defined by selected anchor atoms. This is intended for closed chelates or other rigid fragments without a useful free dihedral. |
+|  | **Rigid-body anchor rotation** | Uses the selected lock mode to rotate, translate or constrain atoms relative to the metal and anchors. This is intended for closed chelates or other rigid fragments without a useful free dihedral. |
 | **Constraint model** for a dihedral search | `position` | Keeps fixed atoms near their original Cartesian positions. |
 |  | `angular` | Keeps the metal-centred directions of fixed atoms while allowing radial changes, and penalizes short metal–atom contacts. |
 
-Rigid-body search uses its own **Axis mode** and **Lock mode** controls rather than the dihedral **Constraint model**. See [Constraints](constraints.md) for exactly what each option preserves.
+Rigid-body search uses its own **Axis mode** and **Lock mode** controls rather than the dihedral **Constraint model**. Choose the lock mode according to the motion you want to test.
+
+| Intended motion | Lock mode |
+| --- | --- |
+| Rotate all non-metal atoms together | `rigid_with_axis` |
+| Keep anchors fixed in space while other atoms rotate | `angular_only` |
+| Fit anchor radii independently, optionally restraining changes in bonds and angles | `angular_radial_free` |
+| Keep one bonded fragment rigid while its anchors slide along fixed rays | `angular_radial_rigid` |
+| Translate and spin one bonded fragment, optionally allowing tilt | `rigid_fragment` |
+
+See [Constraints](constraints.md) for the applicable axes and bounds.
 
 ## Inputs inherited from PCS Analyzer
 
@@ -63,6 +73,6 @@ manual connectivity blocks Apply for an older result. Execution settings such as
 iteration count alone do not invalidate an existing candidate. Sync Main
 explicitly replaces inputs and clears the old set; save/export it first.
 
-The candidate report provides RMSD, R², Q factor, per-atom calculated PCS and residuals, clash counts, and constraint diagnostics. Candidate generation and ranking also include geometry penalties, so a candidate is not ranked by PCS RMSD alone. The reported metrics describe agreement under the fixed tensor and selected structural model; they do not establish a unique conformation or a thermodynamic population.
+The candidate report provides RMSD, R², Q factor, per-atom calculated PCS and residuals, clash counts, and constraint diagnostics. Candidate generation and ranking also include geometry penalties, so a candidate is not ranked by PCS RMSD alone. The reported metrics describe agreement under the selected structural model and tensor settings; they do not establish a unique conformation or a thermodynamic population.
 
 See [Optimization](optimization.md) for the objective and search stages, and [Fit-quality Metrics](../fitting/quality-metrics.md) for the definitions of the PCS metrics.

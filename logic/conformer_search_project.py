@@ -147,7 +147,7 @@ def parse_payload(payload):
         raise ValueError("Invalid current search controls")
     for controls in (record["controls"], inputs["controls"]):
         for key, value in controls.items():
-            if key in ("_anchor_mode_var", "_use_global_var"):
+            if key in ("_anchor_mode_var", "_use_global_var", "_rb_fit_ax_var", "_rb_restraints_var"):
                 if type(value) is not bool:
                     raise ValueError("Invalid search toggle")
             elif not isinstance(value, str):

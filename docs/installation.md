@@ -5,7 +5,7 @@ PCS Analyzer is distributed as a **portable Windows application** and can also b
 Use the version selector in the documentation header to match your application
 release. **latest** refers to the latest published stable manual; **dev**, when
 available, describes unreleased work. Archived versions retain their own pages
-and images. The current source manual targets **1.4.0**.
+and images. The current source manual targets **1.4.1**.
 
 ## Windows portable version
 

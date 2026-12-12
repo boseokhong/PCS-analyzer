@@ -51,10 +51,18 @@ In **Rigid-body anchor rotation**, fixed atoms other than the metal are used as 
 | `rigid_with_axis` | All non-metal atoms, including the anchors, rotate together as one rigid body around the axis. |
 | `angular_only` | Anchor Cartesian coordinates remain fixed; all other non-metal atoms rotate around the anchor-defined axis. |
 | `angular_radial_free` | Anchor directions from the metal remain fixed, their radii are fitted within **Radial bounds rel.**, and the other non-metal atoms rotate. |
+| `rigid_fragment` | Spin and translate the bonded component carrying the selected anchors. Each anchor stays within its metal-distance window. |
+| `angular_radial_rigid` | One anchor slides and spins on its metal-centred ray. With two non-collinear anchors, their radii vary together and the fragment hinges around their connecting line. Both radii obey the selected bounds. |
+
+For `angular_radial_rigid`, the moving atoms are the bonded component containing the anchors after removing the metal. Other components stay fixed. Check the detected bonds before running. The anchors determine the hinge direction automatically. **Maximum |hinge angle|** (CLI `--max-hinge DEG`) limits rotation to ±DEG about this hinge. The default is 180°. At 0° only the coupled slide is fitted. When the radial limits create disconnected feasible intervals, the search uses the interval containing or closest to the input structure.
+
+Rigid-body reports compare candidate bond lengths and angles against the input bond graph, excluding the metal. They report the largest and RMS changes, identify the worst bond and angle, and show each observed atom’s distance change relative to the PCS centre. These diagnostics are calculated after fitting.
 
 The radial bounds are multiplicative factors of each initial metal–anchor distance. The rigid-body objective also includes clash and short metal-contact penalties. The dihedral **Constraint model** selection is not used by this branch.
 
-## Clash and geometry penalties
+## Geometry restraints and clash penalties
+
+In `angular_radial_free`, **Restrainbond lengths and angles** (CLI `--geometry-restraints`) is off by default. When enabled, the objective adds the sum of squared bond-length changes divided by (0.02 Å)² and squared bond-angle changes divided by (2°)², relative to the input structure. Each normalized squared change has weight 1 ppm². The bond graph excludes bonds and angles involving the selected metal. The candidate report lists the combined restraint cost separately from the PCS residual sum of squares and the anchor-direction penalty.
 
 The clash term is a smooth quadratic penalty for close non-bonded atom pairs based on van der Waals radii. Bonded and graph-near pairs are excluded from the normal clash screen. A final integer clash count is reported with each candidate.
 
