@@ -91,6 +91,7 @@ docs/images/spheroid_gif.gif
 docs/images/standard-mode-a-demo.png
 docs/images/standard-mode-c-demo.png
 docs/images/tools-ribbon-modules.png
+docs/images/workspace-floating-panels.png
 docs/index.md
 docs/installation.md
 docs/interface.md

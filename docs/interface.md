@@ -26,6 +26,19 @@ how much space each receives. Moving it to an edge collapses that area;
 use the edge divider to restore it. The document tabs remain above the split.
 The Control Panel normally docks on the right and can also dock on the left.
 
+To float the Control Panel, drag its heading or use the Float button. Drag the
+analysis tab row to float all its tabs together. To dock again, drag the panel
+over a highlighted edge and release, or use its Dock button. Analysis docks
+below the document table. The pin keeps a floating panel on top.
+
+Under **View → Panels**, check **Analysis** or **Control Panel** to show it,
+or clear its checkmark to hide it. Each item controls its panel independently,
+whether docked or floating. The panel’s **Close** button also hides it. Check
+the item again to reopen it in the same position during the session. Both
+panels start visible and docked when you restart PCS Analyzer.
+
+![The Nd axial project with the analysis tabs and Control Panel floating over the main document table](images/workspace-floating-panels.png)
+
 ## Ribbon
 
 | Page | Commands |
@@ -157,8 +170,9 @@ and [Multi-Lanthanide/Reilley](fitting/multi-lanthanide-tutorial.md).
 
 Sections can be independently expanded or collapsed by clicking their
 headers. Drag a section's **⠿** handle to reorder it and scroll to reach
-sections below the visible area. The title-bar dock button switches sides;
-drag the boundary toward the docked edge to collapse the panel, then click
+sections below the visible area. To switch sides, right-click the docked panel
+header and choose **Move left** or **Move right**. Drag the boundary toward
+the docked edge to collapse the panel, then click
 or drag the collapsed boundary to restore it.
 
 | Section | Controls and interpretation |
@@ -183,10 +197,11 @@ The 3D PCS field applies the scope to the molecular overlay. Its field grid,
 analysis tables, fitting data, Chemical Map and trajectory density keep their
 own inputs.
 
-**Reset layout** restores the section order, expansion state, and default
-pinned tools. It is distinct from **Plot & display → Reset**, which resets
-PCS data and controls. Layout and pinned-tool preferences are application
-settings shared across documents.
+To restore the default section order, expanded sections and pinned Quick tools,
+right-click the **Control Panel** header and choose **Reset layout**. This
+works while the panel is docked or floating. These preferences apply across
+documents. **Plot & display → Reset** resets the active document’s PCS data
+and controls.
 
 In **Quick tools**, use the header's settings icon to open **Customize Tools**.
 Search available tools, choose which to pin, set their **Pinned order** with
@@ -219,9 +234,9 @@ shortcuts on the right.
 | **Ctrl+Y** / **Ctrl+Shift+Z** | Redo a document edit |
 | **F1** | Open Documentation |
 
-Document/file/navigation/help shortcuts apply within the main window, including
-its input controls. They do not trigger from auxiliary windows or while a modal
-dialog owns the grab. Ctrl+Tab changes document tabs rather than analysis tabs.
+Document, navigation and help shortcuts work in the main window and in floating
+Analysis and Control Panel windows. Other auxiliary windows and modal dialogs
+keep their own keyboard controls. Ctrl+Tab switches between documents.
 Entry/text controls retain their local Undo/Redo editing behavior; see
 [document Undo/Redo](projects.md#undo-and-redo) for its scope.
 No shortcut is assigned to fitting execution or Reset.
