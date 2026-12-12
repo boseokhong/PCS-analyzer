@@ -191,11 +191,6 @@ from plugin_system.tool_registry import ToolLauncher, ensure_tool_registry
 def get_cpk_color(atom):
     return CPK_COLORS.get(atom, CPK_COLORS['default'])
 
-def _sep(parent, orient='horizontal', pady=8, fill='x'):
-    s = ttk.Separator(parent, orient=orient)
-    s.pack(fill=fill, pady=pady)
-    return s
-
 def _icon(state, name, size=BUTTON_ICON_SIZE):
     manager = state.get("icons") if isinstance(state, dict) else None
     if manager is None:
@@ -1518,6 +1513,9 @@ def build_app():
     state["residual_color_enabled_var"] = tk.BooleanVar(value=False)
 
     # Frames
+    # Reserve the bottom rule before the expanding workspace. Otherwise Tk
+    # reclaims its height while reparenting, resizing every plot a second time.
+    ttk.Separator(root, orient="horizontal").pack(side=tk.BOTTOM, fill=tk.X)
     main_frame = ttk.Frame(root)
     main_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
@@ -1525,7 +1523,7 @@ def build_app():
     center_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     state['center_frame'] = center_frame
 
-    from ui.panel_docking import DockHost
+    from ui.panel_docking import AnalysisDocking, DockHost
     right_frame = DockHost(main_frame, borderwidth=0, highlightthickness=0)
     right_frame.pack(side=tk.LEFT, fill=tk.Y)
     state['right_frame'] = right_frame
@@ -1582,7 +1580,7 @@ def build_app():
     )
 
     table_pane = ttk.Frame(workspace_split, padding=(0, 0, 0, 2))
-    analysis_pane = ttk.Frame(workspace_split)
+    analysis_pane = DockHost(workspace_split, borderwidth=0, highlightthickness=0)
 
     def _normalized_workspace_split_ratio(value=None):
         if value is None:
@@ -1701,6 +1699,9 @@ def build_app():
         _draw_workspace_split_gutter()
 
     def _position_workspace_split_gutter():
+        if analysis_pane.winfo_manager() != "panedwindow":
+            split_gutter.place_forget()
+            return
         try:
             height = _workspace_height()
             y = _workspace_sash_y()
@@ -1722,6 +1723,9 @@ def build_app():
             pass
 
     def _apply_workspace_split_state():
+        if analysis_pane.winfo_manager() != "panedwindow":
+            split_gutter.place_forget()
+            return
         if split_state["dragging"]:
             return
         height = _workspace_height()
@@ -2179,10 +2183,31 @@ def build_app():
     # The one-line splitter above adjusts only the Treeview height; the
     # residual/status strip stays fixed until the whole table pane is
     # intentionally snap-collapsed.
-    plots_nb = ttk.Notebook(analysis_pane)
-    # Keep a tiny visual breath below the one-line splitter so the analysis
-    # tab border does not appear glued directly to the separator.
-    plots_nb.pack(fill=tk.BOTH, expand=True, pady=(3, 0))
+    from ui.analysis_tab_strip import AnalysisNotebook
+    plots_nb = AnalysisNotebook(analysis_pane, style="Analysis.TNotebook")
+    plots_nb.pack(fill=tk.BOTH, expand=True)
+
+    def restore_analysis_split():
+        if split_state["collapsed"] == "analysis":
+            split_state["collapsed"] = None
+        if analysis_pane.winfo_manager() == "panedwindow":
+            # Tk lays out a newly added pane from its requested height first.
+            # Supply both target sizes before it maps the analysis widgets.
+            height = _workspace_height()
+            sash = workspace_split.winfo_pixels(workspace_split.cget("sashwidth"))
+            top = 0 if split_state["collapsed"] == "table" else round(height * split_state["ratio"])
+            workspace_split.paneconfigure(table_pane, height=top)
+            workspace_split.paneconfigure(analysis_pane, height=max(0, height - top - sash))
+            # sash_place moves relative to Tk's last layout. Only correct it
+            # after Tk has arranged both panes at their requested sizes.
+            workspace_split.after_idle(_apply_workspace_split_state)
+        workspace_split.after_idle(_position_workspace_split_gutter)
+
+    analysis_docking = AnalysisDocking(
+        analysis_pane, plots_nb, restore_analysis_split,
+        lambda: 0 if split_state["collapsed"] == "table" else split_state["ratio"],
+    )
+    state["analysis_docking"] = analysis_docking
     state['plots_nb'] = plots_nb
 
     # -------------------------
@@ -3465,6 +3490,8 @@ def build_app():
     # Right Control Panel: scrollable, independently collapsible sections.
     control_panel = ScrollableControlPanel(right_frame, state)
     panels_menu = tk.Menu(view_menu, tearoff=False)
+    panels_menu.add_checkbutton(label="Analysis", variable=analysis_docking.visible,
+                                command=analysis_docking.apply_visibility)
     panels_menu.add_checkbutton(label="Control Panel", variable=control_panel.docking.visible,
                                 command=control_panel.docking.apply_visibility)
     view_menu.add_separator()
@@ -4338,6 +4365,8 @@ def build_app():
 
     def _refresh_control_panel_theme():
         control_panel.refresh_styles()
+        analysis_docking.refresh()
+        analysis_docking.refresh_tab_styles()
         document_tabs.refresh_styles()
         _refresh_workspace_split_style()
         for scale in (
@@ -4404,8 +4433,6 @@ def build_app():
     _show_empty_element_visibility(state)
     # Deleted message
     # ttk.Label(input_frame, text="Rotation and atom selection can be\n applied after updating PCS information.", font=("Helvetica",8,"italic"), justify="center", anchor="center").pack(pady=0)
-
-    _sep(root, orient='horizontal', pady=0, fill='x')
 
     # # Command bar
     # cmdf = ttk.Frame(root)

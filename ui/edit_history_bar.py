@@ -10,6 +10,7 @@ from logic.pcs_model_state import update_canonical_tensor, update_prediction_mod
 from logic.pcs_prediction_model import get_prediction_model, install_prediction_model
 from logic.pcs_tensor_state import apply_canonical_tensor_to_legacy
 from ui.style import get_app_fonts
+from ui.keyboard_shortcuts import SHORTCUTS, workspace_windows
 from ui.theme_palette import presentation_palette, history_palette, theme_id, theme_mode
 from ui.ribbon.icon_service import tk_scale_factor, nearest_packaged_icon_size
 from ui.tooltips import ToolTip
@@ -215,7 +216,6 @@ class EditHistoryMenuBar(tk.Frame):
         state["edit_history_recorded"] = self.record_projection
         state["check_edit_history_pending_inputs"] = self.check_pending_inputs
         state["is_history_input_unchanged"] = self.is_input_unchanged
-        from ui.keyboard_shortcuts import SHORTCUTS
         for _, _, command, _, sequences in SHORTCUTS:
             if not command.startswith("history."):
                 continue
@@ -374,7 +374,7 @@ class EditHistoryMenuBar(tk.Frame):
 
     def shortcut(self, event, direction):
         # Widget-local editing has priority, even in auxiliary windows.
-        if event.widget.winfo_toplevel() is not self.winfo_toplevel():
+        if event.widget.winfo_toplevel() not in workspace_windows(self.state):
             return None
         if event.widget.winfo_class() in ("Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox", "Text"):
             return None

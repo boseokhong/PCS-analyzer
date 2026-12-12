@@ -24,13 +24,19 @@ def navigate_document(state, direction):
     return manager.set_active_document(ids[(index + direction) % len(ids)])
 
 
+def workspace_windows(state):
+    return tuple(state[key] for key in ("root", "main_workspace_analysis_pane", "right_frame")
+                 if state.get(key) is not None)
+
+
 def install_main_shortcuts(state):
-    """Handle document commands before Notebook/Text class bindings, within main only."""
+    """Keep document commands scoped to the main workspace, including detached panels."""
     root = state["root"]
+    windows = workspace_windows(state)
     registry = state["command_registry"]
     tag = f"PCSMainShortcuts:{root}"
     def invoke(event, command):
-        if event.widget.winfo_toplevel() is not root or root.grab_current() is not None:
+        if event.widget.winfo_toplevel() not in windows or root.grab_current() is not None:
             return None
         registry.invoke(command)
         return "break"
@@ -39,16 +45,23 @@ def install_main_shortcuts(state):
             continue  # Existing widget-local Undo/Redo priority remains authoritative.
         for sequence in sequences:
             root.bind_class(tag, sequence, lambda event, c=command: invoke(event, c))
-    def attach(widget):
-        if widget.winfo_toplevel() is not root:
+    def attach(widget, *, descendants=False):
+        top = widget.winfo_toplevel()
+        if top not in windows:
             return
         tags = widget.bindtags()
         if tag not in tags:
+            # A control first mapped in a floating panel should have the same
+            # workspace bindings (including late Undo/Redo) as one created docked.
+            if top is not root and widget is not top:
+                tags = tuple(str(root) if item == str(top) else item for item in tags)
             widget.bindtags((tag,) + tags)
-        for child in widget.winfo_children():
-            attach(child)
-    attach(root)
-    root.bind("<Map>", lambda event: attach(event.widget), add="+")
+        if descendants:
+            for child in widget.winfo_children():
+                attach(child, descendants=True)
+    attach(root, descendants=True)
+    for window in windows:
+        window.bind("<Map>", lambda event: attach(event.widget), add="+")
 
 
 def open_shortcuts_window(state):
@@ -89,7 +102,7 @@ def open_shortcuts_window(state):
         if group not in groups:
             groups[group] = table.insert("", "end", text=group, open=True)
         table.insert(groups[group], "end", text=action, values=(keys,))
-    ttk.Label(body, text="Document shortcuts apply in the main window. Entry/text controls keep local Undo/Redo.",
+    ttk.Label(body, text="Document shortcuts apply in the main window and floating workspace panels. Entry/text controls keep local Undo/Redo.",
               wraplength=480, justify="left").pack(fill="x", pady=(10,8))
     ttk.Button(body, text="Close", command=win.destroy).pack(anchor="e")
     win.bind("<Escape>", lambda event: win.destroy())
