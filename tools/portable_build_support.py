@@ -38,7 +38,7 @@ def collect_public_examples(project_root):
                 or "\\" in relative or ":" in relative):
             raise ValueError("Invalid public example path: " + relative)
         path = Path(*parts)
-        if path.suffix not in {".pcsp", ".xyz", ".csv"} and path.name not in {"fid", "procpar"}:
+        if path.suffix not in {".pcsp", ".xyz", ".csv", ".XDATCAR"} and path.name not in {"fid", "procpar"}:
             raise ValueError("Not a desktop example input: " + relative)
         if relative.casefold() in seen:
             raise ValueError("Duplicate public example path: " + relative)
