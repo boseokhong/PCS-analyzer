@@ -19,8 +19,7 @@ To import your own multi-frame XYZ or ORCA output, open it from **Load Structure
 
 ## Compare mapped geometries
 
-In the Navigator, **Select all** and **Clear all** update the Set column for
-the whole file. The highlighted frame continues to control the 3D preview.
+In the Navigator, **Select all** and **Clear all** update the **Load** column for the whole file. Highlighting rows controls the 3D preview independently. To use frames already loaded in Ensemble, select them in **Frames** and choose **Multi-Conformer…** on the ribbon. See the [Nd population exercise](../examples.md#nd-ensemble-and-trajectory).
 
 The 3D overlay initially draws bond skeletons, with small dots for isolated atoms.
 Enable **Atom markers** to show atoms in each frame's color. For a dense selection,
@@ -238,7 +237,9 @@ of a preselected model, not nested validation of structure/model selection.
 
 ## 5. Interpret the reliability report
 
-Collapse **Conformers** if useful and scroll the report to **Reliability evaluation**.
+After evaluation, the conformer input table shows the marginal interval beside **Recorded fit** at the requested confidence level. **Withheld** flags an interval the evaluation could not resolve for that conformer.
+
+Keep **Conformers** expanded and scroll the report to **Reliability evaluation** to compare the intervals in the table and the recorded report.
 
 ![Informative reliability report and marginal population intervals](../images/multi-conformer-reliability.png)
 
@@ -288,9 +289,7 @@ the same settings. The fixture intentionally gives C1 and C2 identical PCS signa
 ![Ambiguous conformers with individual intervals withheld and combined population reported](../images/multi-conformer-ambiguous.png)
 
 The fit still predicts PCS well; the held-out RMSD is approximately **0.03772 ppm**.
-The individual weights are not determined uniquely: a run can retain the initial
-0.40/0.40 split or return another pair summing to 0.80. The screenshot's
-0.0239/0.7761 is one such solver choice, not a numerical checkpoint to reproduce.
+The individual weights are not determined uniquely: the screenshot shows the initial 0.40/0.40 split. Other pairs summing to 0.80 give the same prediction.
 None of these splits establishes recovery of the true 0.25/0.55 populations.
 
 The report withholds individual parameter intervals when the joint diagnostics are

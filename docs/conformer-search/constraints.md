@@ -62,7 +62,7 @@ The radial bounds are multiplicative factors of each initial metal–anchor dist
 
 ## Geometry restraints and clash penalties
 
-In `angular_radial_free`, **Restrainbond lengths and angles** (CLI `--geometry-restraints`) is off by default. When enabled, the objective adds the sum of squared bond-length changes divided by (0.02 Å)² and squared bond-angle changes divided by (2°)², relative to the input structure. Each normalized squared change has weight 1 ppm². The bond graph excludes bonds and angles involving the selected metal. The candidate report lists the combined restraint cost separately from the PCS residual sum of squares and the anchor-direction penalty.
+In `angular_radial_free`, **Restrain bond lengths and angles** (CLI `--geometry-restraints`) is off by default. When enabled, the objective adds the sum of squared bond-length changes divided by (0.02 Å)² and squared bond-angle changes divided by (2°)², relative to the input structure. Each normalized squared change has weight 1 ppm². The bond graph excludes bonds and angles involving the selected metal. The candidate report lists the combined restraint cost separately from the PCS residual sum of squares and the anchor-direction penalty.
 
 The clash term is a smooth quadratic penalty for close non-bonded atom pairs based on van der Waals radii. Bonded and graph-near pairs are excluded from the normal clash screen. A final integer clash count is reported with each candidate.
 

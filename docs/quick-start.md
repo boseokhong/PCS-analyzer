@@ -25,9 +25,8 @@ instead of repeating the raw-data preparation below.
 ## 1. Open the application and load your structure
 
 Start the portable executable, or run `python main.py` from the source root.
-Choose **Home → Load XYZ** on the Ribbon or **File → Load XYZ...**. The chooser
-accepts XYZ and supported ORCA `.out`/`.log` files despite the command name.
-For ORCA, the last recognized Cartesian-coordinate block is loaded.
+Choose **Home → Load Structure** on the Ribbon or **File → Load Structure...**. The chooser
+accepts XYZ, supported ORCA `.out`/`.log` files and VASP XDATCAR trajectories. For multiple geometries, the Navigator previews the first XYZ frame or last supported ORCA block. Check frames to load together and choose **Load Geometry**.
 
 Loading replaces the structure in the active document. To keep an existing
 analysis, save it and click **+** in the document tab strip before loading

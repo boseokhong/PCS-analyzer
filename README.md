@@ -85,7 +85,9 @@ Core use cases include:
 
 ## Recent Changes
 
-### Version 1.4.1 — Conformer Search
+### Version 1.4.1 — Ensemble and Conformer Search
+
+Geometry Navigator opens multiple structures from XYZ, ORCA and XDATCAR files. In Ensemble, select frames to compare PCS, generate a motion scan, or pass the selection to Multi-Conformer fitting. [Follow the Nd ensemble and trajectory exercises](docs/examples.md#nd-ensemble-and-trajectory).
 
 Two new lock modes preserve the internal geometry of a bonded fragment. Choose `angular_radial_rigid` to fit motion along anchor rays, or `rigid_fragment` for translations, spin and optional tilt. Candidate reports separate PCS agreement from geometry penalties. Existing search defaults are retained.
 
@@ -130,7 +132,7 @@ remains available with the previous core features.
 ## Main capabilities
 
 ### 1. Structure import and coordinate handling
-- import molecular structures from `.xyz`
+- browse one or more geometries in XYZ files or a fixed-cell VASP XDATCAR trajectory
 - extract coordinates from ORCA `.out` and `.log` files
 - inspect and rotate coordinates in the current tensor frame
 - visualize molecular structures and PCS fields in interactive 3D viewers

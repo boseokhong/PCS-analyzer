@@ -163,6 +163,8 @@ Use at least two included conformers and three matched PCS observations. The
 model averages structure-specific PCS, assuming fast exchange and a shared
 tensor with fixed orientation. It does not predict PCS from averaged coordinates.
 
+For a loaded ensemble, select rows in **Ensemble → Frames** and choose **Multi-Conformer…**. Review the frame mapping and initial fixed populations (1/n for n selected frames).
+
 Use the contextual Ribbon **Use Current** or **Load XYZ** commands (XYZ, OUT and
 LOG are supported). The current structure is copied in full; main visibility
 filters do not determine its atom mapping. Imported files require **Map / frame**

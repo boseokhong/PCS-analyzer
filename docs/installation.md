@@ -55,8 +55,9 @@ The main structure loader accepts:
 | Format | Behavior |
 |---|---|
 | `.xyz` | Reads standard XYZ, headerless coordinate lists, and several common indexed/atomic-number variants. |
-| `.out` | Reads the last Cartesian coordinate block from an ORCA output file. |
+| `.out` | Opens supported ORCA Cartesian blocks with the last geometry initially selected. |
 | `.log` | Uses the same ORCA coordinate-block parser as `.out`. |
+| VASP XDATCAR | Opens Direct configurations in a fixed orthogonal cell with a positive scale. |
 
 ORCA coordinates in Bohr are converted to Ångström. See [Loading Structures](structures/loading.md) for the accepted layouts and parsing details.
 

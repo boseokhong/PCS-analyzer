@@ -9,7 +9,7 @@ data, fitting, diagnostics, and visualization in a multi-document workspace.
   <a href="../images/main-workspace.png" class="glightbox" data-gallery="main-workspace">
     <img src="../images/main-workspace.png" alt="PCS Analyzer workspace with Ribbon, document tabs, data table, analysis area, and Control Panel">
   </a>
-  <figcaption>PCS Analyzer main workspace.</figcaption>
+  <figcaption>Single-structure Nd axial project with the Data ribbon, G_ax regression and Control Panel.</figcaption>
 </figure>
 
 | Area | Purpose |
@@ -18,7 +18,7 @@ data, fitting, diagnostics, and visualization in a multi-document workspace.
 | Ribbon | Groups project, data, and tool commands; a contextual page follows the selected analysis. |
 | Document tabs | Switches between separate PCS analyses. |
 | Molecular data table | Shows visible atoms, transformed coordinates, geometrical factors, calculated PCS, and experimental values for the active document. |
-| Analysis area | Contains regression, rhombicity diagnostics, fitting, and conformer search. |
+| Analysis area | Contains regression, rhombicity diagnostics, fitting, Conformer Search, and Ensemble. |
 | Control Panel | Sets tensor, orientation, averaging, visibility, and display options for the active document; also provides tool shortcuts. |
 
 Drag the horizontal divider between the table and analysis area to change
@@ -30,8 +30,8 @@ The Control Panel normally docks on the right and can also dock on the left.
 
 | Page | Commands |
 |---|---|
-| **Home** | **Load XYZ**, **Open Project**, **Save Project**, and output actions **Save XYZ**, **Plot Data**, **Table**. |
-| **Data** | **Import PCS**, **Export Template**, **Paste**, **Undo**, **Clear**; PCS viewers (**2D PCS**, **3D PCS**, **Projection**) and structure viewers (**3D Structure**, **Chemical Map**). |
+| **Home** | **Load Structure**, **Open Project**, **Save Project**, and output actions **Save XYZ**, **Plot Data**, **Table**. |
+| **Data** | **Import PCS**, **Export Template**, **Paste**, **Undo**, **Clear**; PCS viewers (**2D PCS**, **3D PCS**, **Projection**) and structure viewers (**3D Structure**, **Chemical Map**) and **Geometry Navigator** for an accessible multi-frame source. |
 | **Tools** | **Workbenches** (NMR and PCS), **Modules** (Module Manager, Arrange modules and loaded module launchers), then **Application** (Settings). |
 | Contextual page | Commands for the selected analysis, such as selection and regression, fitting, or conformer search. Its label follows the outer analysis tab. |
 
@@ -65,7 +65,7 @@ use the active document.
 
 - **+** creates an empty document. Use it before loading a second raw structure.
 - **Open Project** opens a `.pcsp` in a document tab; reopening an already open path activates its existing tab.
-- **Load XYZ** replaces the structure in the active document. Save existing work first.
+- **Load Structure** replaces the structure in the active document. Save existing work first.
 - Drag tabs to reorder them. Use **×** or middle-click to close a tab; modified documents prompt for a save decision.
 - Right-click a tab for **Save**, **Save As...**, **Duplicate Document**, **Project Name...**, **Tab Color**, **Close**, **Close Others**, or **Close All**. An asterisk marks unsaved changes.
 
@@ -85,13 +85,13 @@ changes; use **Rebind to Active PCS Document** there when needed. See the
 
 | Menu | Main paths |
 |---|---|
-| **File** | **Load XYZ...**, **Recent files**, **Open PCS Project...**, **Save PCS Project**, **Save PCS Project As...**, **Save All**; **Open Workspace...**, **Save Workspace**, **Save Workspace As...**; **Save current XYZ...**, **Save plot data...**, **Save table...**, **Exit**. |
+| **File** | **Load Structure...**, **Recent files**, **Open PCS Project...**, **Save PCS Project**, **Save PCS Project As...**, **Save All**; **Open Workspace...**, **Save Workspace**, **Save Workspace As...**; **Save current XYZ...**, **Save plot data...**, **Save table...**, **Exit**. |
 | **View** | **2D PCS Plot**, **3D PCS Plot**, **3D Structure**, **Chemical Map**, **Projection**. |
 | **Modules** | **Module Manager...**, **PCS Workbench**, **NMR Workbench**, and commands from successfully loaded external plugins. |
 | **Settings** | **Open settings...** for **General** and **Appearance** options, including startup viewers, recent files, default inputs, export DPI, theme, and fonts. |
 | **Help** | **Documentation** (F1), **Keyboard Shortcuts...**, **Check for Updates...** (checks for a release without installing it), and **About PCS Analyzer**. |
 
-**Load XYZ...** remains the first File command. New/Close Document are accessed
+**Load Structure...** remains the first File command. New/Close Document are accessed
 through the document tab's **+ / ×** or **Ctrl+N / Ctrl+W**, rather than File menu
 entries. Workspace and export commands remain directly available in File.
 
@@ -102,8 +102,7 @@ Available palettes are **Light**, **Dark**, and their **Teal**, **Violet** and
 **Slate** variants. The default is Light. UI font changes affect control sizes
 and responsive layouts; use the workspace dividers and scrollbars as needed.
 
-**Load XYZ...** accepts XYZ and supported ORCA `.out`/`.log` files despite
-its label. See [Loading Structures](structures/loading.md),
+**Load Structure...** accepts XYZ and supported ORCA `.out`/`.log` files, as well as fixed-cell VASP XDATCAR trajectories. See [Loading Structures](structures/loading.md),
 [File Formats](reference/file-formats.md), and
 [Plugins](plugins-docs/overview.md) for details.
 
@@ -141,6 +140,7 @@ atom and a regression subset serve different purposes.
 | **Fitting** | **Mode A · Ligand-donor**, **Mode B · Euler**, and **Mode C · Full tensor + metal**, with input selections, results, and fit history. |
 | **Advanced Fitting** | Specialized **Multi-Conformer**, **Joint PCS+RDC**, **PRE**, and **Multi-Lanthanide** analyses. |
 | **Conformer Search** | Structure constraints, search options, candidate results, and preview/apply actions. |
+| **Ensemble** | Generates frames from selected motions, previews frame overlays, and measures motion sensitivity or distributions. |
 
 Use [Fitting Overview](fitting/overview.md) for inputs and result application,
 [Rhombicity Diagnostics](diagnostics/rhombicity.md) for interpretation, and
@@ -237,19 +237,17 @@ save/reopen workflow.
 ## Ensemble structure generation
 
 Open **Ensemble → Detect motions** after loading a structure with a metal center.
-The Ensemble contextual ribbon contains Detect motions, Generate structures and
-Export selected XYZ. Detect motions asks for confirmation before replacing existing Results.
+On the Ensemble ribbon, **Motions** contains **Detect motions** and **Generate frames**. **Frames** contains **Multi-Conformer…** and **Export XYZ…**. Detecting motions asks for confirmation before replacing the current ensemble.
 Expand a ligand and select a motion to preview its directed axis and moving group.
 Rotation offset changes the preview. Check **Use** to add the motion to a scan.
 Set **Start**, **End** and **Step** in degrees, then choose **Apply range**.
 The number beside each checkmark gives the rotation order. Each axis is evaluated
-after the preceding rotations. **Generate structures** lists each angle combination
+after the preceding rotations. **Generate frames** lists each angle combination
 and its count of worsened short contacts relative to the source. Select result rows
-and use **Export selected XYZ** to write them in scan order to one multi-frame file.
+and use **Export XYZ…** to write them in scan order to one multi-frame file.
 
 Selecting a single result shows its generated geometry in **2D PCS Plot**,
-**G_ax vs PCS**, and **3D Structure**. Use **Ensemble frame** on the main window
-or a structure plot to browse the scan. **Source** restores the document geometry.
+**G_ax vs PCS**, and **3D Structure**. Use **Table frame** in the main window or **Ensemble frame** in the 2D plot to browse the scan. **Source** restores the document geometry.
 The plots share atom selection by Ref. The Cartesian plot pairs each visible
 generated atom’s recalculated G_ax with its assigned experimental shift.
 The main PCS and Rhombicity tables follow **Table frame**. **Mean of selected
@@ -258,8 +256,8 @@ leaves representative coordinate and angle cells empty. In the main table, Mean 
 groups use member factors evaluated in each frame. Generated frames are temporary;
 export the XYZ to retain the scan.
 
-Ctrl-click or Shift-click two or more Results rows to overlay those frames in
-the linked plots. A swatch beside each frame number in Results shows its overlay color. The ten colors repeat in frame order. Picking an atom highlights
+Ctrl-click or Shift-click two or more rows in **Frames** to overlay those frames in
+the linked plots. A swatch beside each frame number in **Frames** shows its overlay color. The ten colors repeat in frame order. Picking an atom highlights
 its Ref in every visible frame. The active table frame supplies the cloud reference skeleton and is emphasized
 in the polar overlay. Other frames show where the same
 experimental assignments fall as geometry changes. Choose one row or a frame
@@ -268,4 +266,6 @@ from the selector to return to a single geometry.
 **Projection** shows the generated atom directions on the existing fixed-radius
 PCS field in either projection mode. **3D PCS Plot** draws the selected
 structures in a shared tensor field and preserves the camera on frame changes.
+![Ensemble ribbon, selected frames and structure preview](images/nd-ensemble-frames.png)
+
 Click an atom in either view to select its Ref across the open views.

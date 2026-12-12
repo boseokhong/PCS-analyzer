@@ -104,6 +104,8 @@ The exact definitions, units, and reconstruction formulas are documented in
 ## Export limitations
 
 **File → Save table...** includes the populated Rhombicity Table in the table
-export. The **Rhombicity Check** text and plot currently have no dedicated
+export. With **Mean of selected frames** on, hover over **Range(ax)** or **Range(ax+rh)** to see the minimum and maximum PCS and their frames. The export records these extrema and frame numbers for each model, together with the selection, active frame and frame weighting.
+
+The **Rhombicity Check** text and plot currently have no dedicated
 export button, and the diagnostic does not report uncertainty intervals for
 its approximate Δχ estimates.

@@ -252,5 +252,5 @@ Browsing additional source frames and full-file trajectory density
 require the original file. For generated motion scans, the project stores the selected rotations in
 application order, including their axis and moving Ref IDs and their start,
 end and step angles in degrees. Open **Ensemble → Motions** and choose
-**Generate structures** to regenerate frames from the embedded source structure.
+**Generate frames** to regenerate frames from the embedded source structure.
 Generated coordinates and sensitivity maps are calculated on demand.

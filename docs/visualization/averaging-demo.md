@@ -29,7 +29,7 @@ fragments with three methyl groups, one CF₃ group and one tBu centre. These ar
 topology/detection examples, not optimized chemistry or experimental PCS data.
 Ref 2 is the tBu centre, Refs 4–6 are its methyl carbons, and Ref 17 is the
 CF₃ carbon. Nd at Ref 1 is a display reference, not a validated coordination site.
-Click **+** in the document tab strip, then use **File → Load XYZ...** to load
+Click **+** in the document tab strip, then use **File → Load Structure...** to load
 `groups.xyz` in that new document
 to inspect grouping controls; do not assign it the Nd example's experimental data.
 

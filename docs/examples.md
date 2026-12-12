@@ -52,6 +52,8 @@ scenario directory, unless another location is explicitly given.
 | Inspect a molecular PCS case | `documentation_demo/Nd_iPr2BA3_demo/Nd_iPr2BA3_axial.pcsp` | Supplied structure and experimental shift lists; see the interpretation notes below |
 | Practice measured-FID processing | `documentation_demo/Yb_iPr2BA3_demo/PROTON_01.fid/` | A measured proton spectrum; use the [processing recipe below](#yb-measured-fid) |
 
+For the nine-frame scan, population fit and periodic trajectory, see the [Nd ensemble and trajectory exercises](#nd-ensemble-and-trajectory).
+
 ## Interpret the examples
 
 **Synthetic examples** have known generating assumptions. Their small residuals
@@ -114,6 +116,38 @@ The observed-shift pair can also be used in [Shift Analysis and PCS Preparation]
 Blank cells are unassigned; numeric zeros remain data. Direct subtraction is a
 derivation preview, not evidence that every difference is pure PCS. Inspect
 assignments, targets and possible contact contributions before fitting.
+
+### Nd ensemble and trajectory
+
+The following four files are in the same Nd example folder. Open a fresh copy of the project for each exercise that changes its assignments or generates a new scan.
+
+| File | Use |
+|---|---|
+| `Nd_iPr2BA3_hinge_torsion_9frames.pcsp` | Nine embedded geometries, frame #5 active, methyl averaging, axial tensor and the supplied experimental shifts. |
+| `Nd_iPr2BA3_hinge_torsion_9frames.xyz` | The same coordinates. Open with **Load Structure** to inspect generated frame numbers and motion angles in the Navigator comments. |
+| `Nd_iPr2BA3_synthetic_PCS_frames_1_5_9.csv` | Separate noiseless PCS observations for the population exercise. |
+| `Nd_iPr2BA3_toluene_synthetic.XDATCAR` | Synthetic periodic trajectory of the Nd complex and 26 toluene molecules, with 300 frames in a 27 Å cubic cell. |
+
+**Compare frames and inspect motion sensitivity.** Open the nine-frame project. Select frames in **Ensemble → Frames**, enable **Mean of selected frames** below the main table and inspect H17. Both tables use equal frame weights. The axial and axial-plus-rhombic predictions coincide here because Δχ_rh is zero.
+
+| Generated frames | Mean PCS (ppm) | Minimum (frame) | Maximum (frame) | Range (ppm) |
+|---|---:|---:|---:|---:|
+| All nine | 3.647908 | −1.287127 (#7) | 7.712323 (#3) | 8.999450 |
+| #1, #5, #9 | 3.780075 | 3.455049 (#1) | 4.052440 (#5) | 0.597391 |
+
+For a single-frame check, the methyl average for H19–21 (MeH@C18) is 4.010410 ppm in #5 and −5.296879 ppm in #6. To reproduce the sensitivity map, start again with #5 active. Choose **Detect motions** and confirm replacement of the loaded set. In **Motions**, enable the N2 → N3 bidentate hinge first (−25° to +25°, step 25°), then the N2 → C16 bond torsion (−30° to +30°, step 30°). Choose **Apply range** for each motion and **Generate frames**. In **Motion sensitivity**, select Ref 17. Relative to the zero-offset #5, H17 changes by +3.660 ppm in #3 and −5.340 ppm in #7.
+
+![H17 PCS changes across the nine hinge and torsion combinations](images/nd-motion-sensitivity.png)
+
+**Recover known populations.** Reopen the nine-frame project. Use **Data → Import PCS** to import the synthetic CSV and choose **Apply**. This supplies 21 synthetic H observations and clears the other assignments. In **Ensemble → Frames**, select #1, #5 and #9, then choose **Multi-Conformer…** and confirm the common coordinate frame. Each row starts fixed at one third. Clear **Fixed population** in each row. In **Fit settings**, choose target `populations`, weighting `unweighted` and initialization `user`. Keep Δχ_ax = −3.90816 × 10⁻³² m³, Δχ_rh = 0 and zero orientation. **Run Fit** recovers 0.2000, 0.5000 and 0.3000, respectively. H17’s population-weighted prediction is 3.867051 ppm. Save practice changes under a new name to retain the original project assignments.
+
+![Initial and fitted populations for frames 1, 5 and 9, with H17 input PCS, predicted PCS and residual in ppm](images/nd-population-fit.png)
+
+**Measure a periodic trajectory.** Open the synthetic XDATCAR using **Load Structure**. In Geometry Navigator, choose **Select all**, preview #76, choose **Load Geometry** and enter Nd as the center. In **Ensemble → Motion distribution**, pick C4 → N2 → C16 → C18 in order. With 5° bins and **Distance** selected, #76 is at 162.65° and 3.675 Å, compared with 51.26° and 2.906 Å in #1. The chain uses the minimum image of each successive bond. Frame counts describe this prescribed sequence and carry no equilibrium population or time calibration.
+
+![Selected chain, dihedral histogram and endpoint distance at frame 76](images/nd-motion-distribution.png)
+
+For density, open **Ensemble → Frames → Full trajectory density…** with the XDATCAR accessible. Use reference #1, skeleton/density atoms `1-103`, center 1, alignment core `2 3 36 37 38 39` and additional density Ref 18. Choose **Surface**, 50% coverage and **Show density figure**. The C18 surface has two regions that can overlap in projection.
 
 ## Yb measured FID
 

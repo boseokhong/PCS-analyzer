@@ -8,6 +8,11 @@ For published packages and release assets, use the
 
 ## 1.4.1
 
+- Browse multi-frame XYZ, ORCA and fixed-cell XDATCAR sources in Geometry Navigator. Load a checked subset into Ensemble, keep imported frames and XYZ comments in a project, and export selected coordinates with their provenance.
+- Detect motions, set per-motion scan ranges, and inspect linked frame overlays, PCS sensitivity, dihedral distributions and aligned trajectory density. The 2D polar plot has an adjustable radius.
+- Compare equal-weight means and ranges in both PCS tables or fit the mean geometrical factors in G_ax regression. Send selected frames to Multi-Conformer for fixed or fitted populations. Reliability adds confidence intervals to the recorded population table.
+- Rotation updates share frame calculations across tables and plots. Switching documents restores each document’s averaging controls and pending Averaging Settings edits.
+
 - Added `angular_radial_rigid` for a connected fragment that moves along one or two metal–anchor rays, and `rigid_fragment` for bounded translations, spin and optional tilt.
 - Added optional Δχ_ax fitting and hinge or slide profiles to `angular_radial_rigid`. Profile reports show residual degrees of freedom and which scan boundaries the approximate interval reaches.
 - Added optional bond-length and bond-angle restraints to `angular_radial_free`. Rigid-body reports now show changes in internal geometry, the number of observations and fitted variables, and separate objective contributions.

@@ -98,7 +98,7 @@ and identity rules.
 
 This exercise requires the main PCS Analyzer, rather than standalone Workbench.
 
-1. In a fresh PCS document, use **File → Load XYZ…** to load `structure.xyz`.
+1. In a fresh PCS document, use **File → Load Structure…** to load `structure.xyz`.
    Choose **Nd** as centre and leave averaging disabled.
 2. Open Workbench from that document and follow one route above. Alternatively,
    save standalone work as `.nmrsession` and open it in a fresh integrated

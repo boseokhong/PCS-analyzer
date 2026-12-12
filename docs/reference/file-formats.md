@@ -10,6 +10,7 @@ accepted by another.
 | Format | Read | Write | Principal use |
 | --- | --- | --- | --- |
 | `.xyz` | Yes | Yes | Main structures, conformers, and optimized structures |
+| VASP XDATCAR | Yes | No | Multi-frame trajectory in a fixed orthogonal cell with positive scale and Direct coordinates |
 | ORCA `.out`, `.log` | Yes | No | Main geometry input; PCS Workbench geometry and susceptibility-tensor input |
 | `.csv` | Yes | Yes | Experimental values, advanced fitting inputs/templates, tables, and numerical results |
 | `.xlsx` | Yes | Yes | Experimental shifts, templates, PCS plot data, and table exports |
@@ -33,18 +34,17 @@ accepted by another.
 
 ### Main structure loader
 
-**File → Load XYZ...** accepts `.xyz`, `.out`, and `.log`. The extension
-selects the parser.
+**File → Load Structure…** accepts XYZ, supported ORCA outputs and VASP XDATCAR.
 
 - XYZ may use the standard atom-count/comment header or supported headerless
   coordinate rows.
-- ORCA input uses the last recognized Cartesian-coordinate block.
+- For multiple ORCA blocks, Geometry Navigator starts at the last supported block. Choose the frames to load.
 - ORCA coordinates in Bohr are converted to Å.
 
 See [Structure Files and Parsing](../structures/loading.md) for accepted XYZ
 row layouts and ORCA block detection.
 
-The Multi-Conformer fitting loader accepts the same three extensions through
+The Multi-Conformer fitting loader accepts XYZ and ORCA `.out`/`.log` files through
 the common structure loader. The standalone Conformer Search file chooser is
 stricter: it accepts conventional XYZ with an atom-count line, comment line,
 and the declared number of coordinate rows.

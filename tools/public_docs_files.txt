@@ -28,6 +28,9 @@ docs/images/chemical-map-atom-map.png
 docs/images/chemical-map-chemical.png
 docs/images/chemical-map-geometry-projection.png
 docs/images/conformer-search-demo.png
+docs/images/conformer-search-hinge-profile.png
+docs/images/conformer-search-rigid-options.png
+docs/images/data-geometry-navigator.png
 docs/images/edit-history-controls.png
 docs/images/edit-history-menu.png
 docs/images/fit-history.png
@@ -52,6 +55,11 @@ docs/images/multi-ln-parameters.png
 docs/images/multi-ln-reilley.png
 docs/images/multi-ln-scaling.png
 docs/images/multi-ln-tensor.png
+docs/images/nd-ensemble-frames.png
+docs/images/nd-geometry-navigator.png
+docs/images/nd-motion-distribution.png
+docs/images/nd-motion-sensitivity.png
+docs/images/nd-population-fit.png
 docs/images/nmr-data-import.png
 docs/images/nmr-pcs-fitting-demo.png
 docs/images/nmr-vt-analysis.png

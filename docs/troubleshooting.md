@@ -7,10 +7,10 @@ sample information from reports.
 
 ## My structure does not load
 
-Use **File → Load XYZ...** for `.xyz` or supported ORCA `.out`/`.log` files.
+Use **File → Load Structure…** for `.xyz`, supported ORCA `.out`/`.log` files or VASP XDATCAR.
 XYZ rows need an element and three numeric coordinates. For conventional XYZ,
 keep the comment line after the atom-count line even when it is blank.
-ORCA input needs a recognized Cartesian-coordinate block; the last one is used.
+ORCA input needs a recognized Cartesian-coordinate block; the Navigator initially selects the last supported block. XDATCAR requires Direct coordinates, a positive scale and a fixed orthogonal cell.
 See [Loading Structures](structures/loading.md) for other accepted row layouts.
 
 ## The wrong atom is the centre

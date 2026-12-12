@@ -28,6 +28,10 @@ For multi-geometry files the main window opens **Geometry Navigator**. Select a 
 
 After loading a frame, use **Data → Structure → Geometry Navigator** to reopen the source at the loaded frame. This command is available when the current document points to an accessible source with multiple frames. Cancel returns to the document without replacing its structure.
 
+![Data ribbon with Geometry Navigator in the Structure group](../images/data-geometry-navigator.png)
+
+![Geometry Navigator with generated frames 1, 5 and 9 checked, each from source frame 1, and frame 5 in the preview](../images/nd-geometry-navigator.png)
+
 In Geometry Navigator, click the Load column or press Space on a focused row to check candidates. Browsing another frame keeps the checked set. **Add to Multi-Conformer** sends the checked frames together and opens the input table. The active structure and its experimental assignments stay in place. Each candidate retains its original filename and frame number and requires explicit Ref mapping and metal/frame confirmation before fitting.
 
 An accepted load is one [Undo/Redo](../projects.md#undo-and-redo) action. New Ref IDs
@@ -57,8 +61,7 @@ The structure loader accepts:
 - XYZ files (`.xyz`)
 - ORCA output files (`.out`)
 - ORCA log files (`.log`)
-
-The file extension determines which parser is used.
+- VASP trajectories (XDATCAR names listed above)
 
 ## XYZ files
 
@@ -162,9 +165,7 @@ until the coordinate block ends.
 
 ORCA calculations may contain several Cartesian-coordinate blocks, for example during a geometry optimization.
 
-The standard PCS Analyzer structure loader uses the **last supported coordinate block**, which normally corresponds to the latest geometry written to the output file.
-
-Internally, the parser also supports extraction of the first block or all coordinate blocks, although the normal loading workflow uses the last block.
+Geometry Navigator initially previews the last supported block. Select another row to inspect an earlier optimization step, or check several rows to load them together.
 
 ### Unit conversion
 
@@ -187,9 +188,9 @@ After parsing, supported structure formats are represented by the same internal 
 ```text
 Input structure file
         ↓
-File-extension dispatch
+Identify structure format
         ↓
-XYZ or ORCA coordinate parsing
+Read XYZ, ORCA or XDATCAR coordinates for selected geometry
         ↓
 Internal atom list: (element, x, y, z)
         ↓
@@ -304,7 +305,7 @@ Bond connectivity required by features such as symmetry averaging is inferred se
     restored analysis state, schema behavior, and recalculation performed when
     a project is opened.
 
-**Load Geometry** opens the checked frames together in **Ensemble → Results**.
+**Load Geometry** opens the checked frames together in **Ensemble → Frames**.
 With no checks it opens the previewed geometry. Ctrl-click and Shift-click select
 frames for the navigator preview independently of the Load checkboxes. Press Ctrl+A
 with the frame list focused to select all preview rows. Compare
@@ -316,7 +317,7 @@ with `generated_frame` (the row in the original scan) and `source_frame` (the
 geometry used to generate it). Geometry Navigator shows these in **Comment**;
 **#** is the position in the file you opened. Re-exporting frames from an imported
 XYZ keeps their original comment lines, including scan numbers and motion angles. Large sets open on the active
-frame; the full-file trajectory density tool remains available in Results.
+frame; the full-file trajectory density tool remains available in **Frames** while the source file is accessible.
 
 ### Motion sensitivity
 

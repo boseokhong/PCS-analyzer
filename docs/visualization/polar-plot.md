@@ -1,8 +1,7 @@
 # 2D Polar PCS Plot
 
 The **2D Polar PCS Plot** places the current structure on an axial PCS contour
-map. Open it with **View → 2D PCS Plot** or **Open viewers → 2D PCS Plot**.
-The same rendering also appears in the main workspace.
+map. Open it with **View → 2D PCS Plot** or **Data → 2D PCS** on the ribbon.
 
 This view remains an axial diagnostic even when **Prediction model** is
 **Full tensor (Axial + Rhombic)**: its contours use the current
@@ -17,8 +16,7 @@ and [Projection Viewer](projection-viewer.md) or
 **PCS plot range (ppm)** and **PCS plot interval (ppm)** choose the contour
 values. Positive contours are drawn on a red scale, negative contours on a
 blue scale, and the legend is titled **PCS legend (ppm)**. Dashed lines mark
-the axial magic angles. The radial scale is displayed in Å and the current
-plot is limited to 10 Å.
+the axial magic angles. The radial scale defaults to 10 Å. In **Control Panel → Plot & display**, enter a positive **Plot radius** in Å and press Enter or **Update**. The radius applies to both Half and Quarter.
 
 The **Half/Quarter plot toggle** selects the actual angular domain:
 
