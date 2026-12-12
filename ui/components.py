@@ -3251,24 +3251,32 @@ def build_app():
     from ui.ensemble_tab import EnsembleTab
     ensemble_tab = EnsembleTab(plots_nb, state)
     plots_nb.add(ensemble_tab, text="Ensemble", image=_icon(state, "ensemble", TAB_ICON_SIZE), compound=tk.LEFT)
-    structure_group = context_page.add_group("Structures", layout="primary_row")
-    for key, label, short_label, icon, callback, available in (
-        ("detect", "Detect motions", "Detect motions", "search", ensemble_tab.detect,
+    motion_group = context_page.add_group("Motions", layout="primary_row")
+    frames_group = context_page.add_group("Frames", layout="primary_row")
+    for group, key, label, short_label, icon, callback, available in (
+        (motion_group, "detect", "Detect motions", "Detect motions", "detect_motions", ensemble_tab.detect,
          lambda: bool(state.get("atom_data")) and not ensemble_tab.job),
-        ("generate", "Generate structures", "Generate", "run_fit", ensemble_tab.generate,
+        (motion_group, "generate", "Generate frames", "Generate frames", "generate_frames", ensemble_tab.generate,
          lambda: bool(ensemble_tab.scans) and not ensemble_tab.job),
-        ("multiconformer", "Use selected frames in Multi-Conformer", "Multi-Conformer…", "run_fit",
+        (frames_group, "multiconformer", "Use selected frames in Multi-Conformer", "Multi-Conformer…", "frames_to_fit",
          ensemble_tab.use_in_multiconformer,
          lambda: len(ensemble_tab.result.selection()) >= 2 and not ensemble_tab.job
                  and not state.get("advfit_mc_running")),
-        ("export", "Export selected XYZ…", "Export XYZ…", "save", ensemble_tab.export,
+        (frames_group, "export", "Export selected XYZ…", "Export XYZ…", "save", ensemble_tab.export,
          lambda: bool(ensemble_tab.result.selection()) and not ensemble_tab.job),
     ):
         command = command_registry.register(Command(f"analysis.ensemble.{key}", label, callback,
             icon=icon, enabled=available, presentation="primary", ribbon_label=short_label))
         ensemble_tab.commands.append(command)
-        structure_group.add_button(command_model=command, icon_resolver=state["ribbon_icons"].resolve)
-    state["gax_rhombicity_context_groups"]["Ensemble"] = (structure_group,)
+        button = group.add_button(command_model=command, icon_resolver=state["ribbon_icons"].resolve)
+        button.configure(style="Ensemble.Ribbon.Primary.TButton", width=0)
+    # Keep the single-line footprint while the standard primary style wraps the caption.
+    for column, button in enumerate(motion_group.buttons):
+        cell_width = button.winfo_reqwidth() + 2 * int(button.grid_info()["padx"])
+        motion_group.content.columnconfigure(column, minsize=max(
+            cell_width, motion_group.content.columnconfigure(column, "minsize")))
+        button.configure(style="Ribbon.Primary.TButton")
+    state["gax_rhombicity_context_groups"]["Ensemble"] = (motion_group, frames_group)
     ensemble_tab.add_frame_control(table_status, main_table=True)
 
     # Candidate/search actions are presented by the contextual Ribbon. The

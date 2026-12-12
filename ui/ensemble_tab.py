@@ -77,6 +77,12 @@ class EnsembleTab(ttk.Frame):
         body.add(right, weight=1)
         self.body, self.preview_pane = body, right
         self.preview_sash = None
+        def set_initial_split(event):
+            if event.width > 1 and len(body.panes()) == 2:
+                body.sashpos(0, round(event.width * 0.55))
+                body.unbind("<Configure>", initial_split_binding)
+
+        initial_split_binding = body.bind("<Configure>", set_initial_split, add="+")
         ttk.Label(right, textvariable=self.status, anchor="w", width=1).pack(fill="x", padx=6, pady=(2, 0))
         tabs = ttk.Notebook(left)
         tabs.pack(fill="both", expand=True)
