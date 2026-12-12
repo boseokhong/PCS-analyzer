@@ -415,6 +415,13 @@ PCS Analyzer supports export of:
 - improved fitting and added Fit History
 - expanded Module Manager, workspace/session saving, and documentation
 
+**v1.4.1**
+
+- added Geometry Navigator and Ensemble for browsing frames, scanning molecular motions and comparing PCS across selected structures
+- connected selected frames to Multi-Conformer population fitting and added rigid-fragment motion and profile scans to Conformer Search
+
+[Full v1.4.1 changelog](docs/reference/changelog.md#141)
+
 </details>
 
 ---
