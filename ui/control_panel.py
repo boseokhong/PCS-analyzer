@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from ui.widget_style import disclosure_image
+from ui.panel_docking import DockHost, PanelDocking
 from logic.control_panel_layout import (
     default_control_panel_preferences,
     normalize_control_panel_preferences,
@@ -17,7 +18,6 @@ from ui.control_panel_style import (
     control_panel_hierarchy_fonts,
     control_panel_palette,
 )
-from ui.tooltips import ToolTip
 from ui.pane_gesture import (
     PANEL_SNAP_THRESHOLD_RATIO, control_panel_drag_should_toggle,
     control_panel_release_action,
@@ -166,28 +166,8 @@ class ScrollableControlPanel:
         )
         title = ttk.Frame(self.frame, style="ControlPanel.Root.TFrame")
         title.pack(fill="x", pady=(0, self.metrics.section_gap))
-        ttk.Label(title, text=" Control Panel", style="ControlPanel.Title.TLabel", font=self.hierarchy_fonts["header"]).pack(side="left")
-        icon_manager = state.get("icons")
-        reset_icon = icon_manager.get("reset", size=20) if icon_manager is not None else ""
-        self.dock_button = ttk.Button(
-            title,
-            text="◧",
-            width=2,
-            style="ControlPanel.TitleUtility.TButton",
-            command=self.toggle_dock_side,
-        )
-        self.dock_button.pack(side="right")
-        self._dock_tooltip = ToolTip(self.dock_button, "")
-        self._update_dock_button()
-        ttk.Button(
-            title,
-            text="Reset layout",
-            image=reset_icon,
-            compound="left",
-            style="ControlPanel.Secondary.TButton",
-            command=self.reset_layout,
-        ).pack(side="right", padx=(0, self.metrics.action_gap))
-
+        heading = ttk.Label(title, text=" Control Panel", style="ControlPanel.Title.TLabel", font=self.hierarchy_fonts["header"])
+        heading.pack(side="left")
         body = ttk.Frame(self.frame, style="ControlPanel.Root.TFrame")
         body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(
@@ -219,6 +199,7 @@ class ScrollableControlPanel:
 
         self._apply_dock_side(self.dock_side, persist=False)
         self._create_boundary_gutter()
+        self.docking = PanelDocking(self, title, heading) if isinstance(parent, DockHost) else None
         self.main_container.bind("<Configure>", self._container_changed, add="+")
         self.host.bind("<Configure>", self._container_changed, add="+")
         self.frame.after_idle(self._install_scroll_bindings)
@@ -252,14 +233,6 @@ class ScrollableControlPanel:
         except tk.TclError:
             self.host.pack(**options)
 
-    def _update_dock_button(self) -> None:
-        if not hasattr(self, "dock_button"):
-            return
-        target = "left" if self.dock_side == "right" else "right"
-        self.dock_button.configure(text="◧" if target == "left" else "◨")
-        if hasattr(self, "_dock_tooltip"):
-            self._dock_tooltip.update_text(f"Move Control Panel to the {target}")
-
     def _apply_dock_side(self, side: str, *, persist: bool = True) -> None:
         side = self._normalize_dock_side(side)
         self.dock_side = side
@@ -269,7 +242,6 @@ class ScrollableControlPanel:
             self.host.pack_forget()
             self._pack_host_for_dock_side()
 
-        self._update_dock_button()
         if persist:
             callback = self.state.get("save_app_preferences")
             if callable(callback):
@@ -301,6 +273,8 @@ class ScrollableControlPanel:
             background=self.palette["panel"],
         )
         self._refresh_gutter_theme()
+        if self.docking:
+            self.docking.refresh()
         for section in self.sections.values():
             section.header.configure(
                 padding=(self.metrics.header_x, self.metrics.header_y)
@@ -348,6 +322,9 @@ class ScrollableControlPanel:
         if not hasattr(self, "boundary_gutter") or not self.main_container.winfo_exists():
             return
         try:
+            if getattr(self, "docking", None) and self.docking.floating:
+                self.boundary_gutter.place_forget()
+                return
             container_width = max(1, self.main_container.winfo_width())
             hit = self.metrics.gutter_hit
             if self.collapsed or not self._host_visible:
@@ -453,6 +430,19 @@ class ScrollableControlPanel:
 
     def _set_host_visible(self, visible: bool, *, persist: bool = True) -> None:
         visible = bool(visible)
+        if self.docking:
+            self.docking.visible.set(visible)
+            if self.docking.floating:
+                if visible:
+                    self.host.deiconify()
+                    self.host.lift()
+                else:
+                    self.host.withdraw()
+                self._host_visible = visible
+                self.collapsed = not visible
+                if persist:
+                    self._persist_collapsed_state()
+                return
         if visible == self._host_visible and self.host.winfo_manager() == ("pack" if visible else ""):
             self.collapsed = not visible
             if persist:

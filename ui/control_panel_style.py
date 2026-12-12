@@ -203,7 +203,7 @@ def configure_control_panel_styles(widget) -> None:
         background=palette["panel"],
         foreground=palette["muted"],
         font=fonts["ui_bold"],
-        padding=(4, 1),
+        padding=(3, 1),
         relief="flat",
         borderwidth=0,
     )

@@ -1525,7 +1525,8 @@ def build_app():
     center_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
     state['center_frame'] = center_frame
 
-    right_frame = ttk.Frame(main_frame)
+    from ui.panel_docking import DockHost
+    right_frame = DockHost(main_frame, borderwidth=0, highlightthickness=0)
     right_frame.pack(side=tk.LEFT, fill=tk.Y)
     state['right_frame'] = right_frame
 
@@ -3463,6 +3464,11 @@ def build_app():
 
     # Right Control Panel: scrollable, independently collapsible sections.
     control_panel = ScrollableControlPanel(right_frame, state)
+    panels_menu = tk.Menu(view_menu, tearoff=False)
+    panels_menu.add_checkbutton(label="Control Panel", variable=control_panel.docking.visible,
+                                command=control_panel.docking.apply_visibility)
+    view_menu.add_separator()
+    view_menu.add_cascade(label="Panels", menu=panels_menu)
     state["control_panel"] = control_panel
     input_frame = control_panel.frame
     state['input_frame'] = input_frame
