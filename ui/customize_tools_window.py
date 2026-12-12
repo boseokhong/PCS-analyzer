@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ui.widget_style import ui_font_name
+from ui.widget_style import ui_font_name, ui_native_colors
 from ui.style import get_app_fonts
 import tkinter as tk
 from tkinter import ttk
@@ -35,10 +35,12 @@ def open_customize_tools_window(state: dict) -> None:
 
     list_frame = ttk.Frame(outer)
     list_frame.pack(fill="both", expand=True)
-    canvas = tk.Canvas(list_frame, highlightthickness=0)
+    canvas = tk.Canvas(list_frame, highlightthickness=0, borderwidth=0)
+    ui_native_colors(canvas, background="surface")
     scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=canvas.yview)
     content = ttk.Frame(canvas)
-    canvas.create_window((0, 0), window=content, anchor="nw")
+    content_window = canvas.create_window((0, 0), window=content, anchor="nw")
+    canvas.bind("<Configure>", lambda event: canvas.itemconfigure(content_window, width=event.width))
     content.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
     canvas.configure(yscrollcommand=scrollbar.set)
     canvas.pack(side="left", fill="both", expand=True)
