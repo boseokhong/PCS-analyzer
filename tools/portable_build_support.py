@@ -54,13 +54,21 @@ def collect_public_examples(project_root):
     return entries
 
 
+def _nmrglue_test_data(destination):
+    parts = destination.replace("\\", "/").casefold().removeprefix("lib/").split("/")
+    return parts[0] == "nmrglue" and "tests" in parts[1:-1]
+
+
 def split_public_payload(entries):
-    """Separate user-facing DATA from the runtime payload collected under lib/."""
+    """Exclude vendor test data and separate public DATA from the lib/ payload."""
     internal, public = [], []
     for entry in entries:
         relative = Path(entry[0])
         if not relative.parts or relative.anchor or ".." in relative.parts:
             raise ValueError("Unsafe release destination: " + entry[0])
+        # PyInstaller's nmrglue hook collects acquisition fixtures with owner metadata.
+        if entry[2] == "DATA" and _nmrglue_test_data(relative.as_posix()):
+            continue
         top = relative.parts[0]
         is_public = top in PUBLIC_RELEASE_DIRS or relative.as_posix() in PUBLIC_RELEASE_FILES
         if is_public and entry[2] != "DATA":
@@ -353,6 +361,11 @@ def check_release_privacy(directory, project_root=None):
     for path in files:
         relative = path.relative_to(directory).as_posix()
         parts = path.relative_to(directory).parts
+        if _nmrglue_test_data(relative):
+            findings.add((relative, "nmrglue_test_data"))
+        if parts[0] == "examples" and path.suffix.lower() == ".pcsp":
+            if re.search(rb'"source_signature"\s*:\s*\[', path.read_bytes()):
+                findings.add((relative, "local_structure_file_identity"))
         if (any(part.casefold() in forbidden_parts for part in parts)
                 or path.name in forbidden_names or path.suffix.lower() in {".pfx", ".p12"}
                 or parts[0].casefold() == "plugins"):
