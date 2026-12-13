@@ -95,8 +95,8 @@ optimization steps to molecular dynamics trajectories.
 
 - Improved rotation slider responsiveness, UI consistency and theming.
 - Added Geometry Navigator to preview and select frames from multi-frame XYZ
-  files, including ORCA optimization trajectories (`*_trj.xyz`), and fixed-cell
-  VASP molecular dynamics trajectories (`XDATCAR`).
+  files (including ORCA `*_trj.xyz`), ORCA outputs (`.out`, `.log`) and
+  fixed-cell VASP trajectories (`XDATCAR`).
 - Added the Ensemble tab to overlay structures, compare PCS across frames
   and explore how molecular motion affects PCS.
 - Added population fitting for selected Ensemble frames in Multi-Conformer.
@@ -144,8 +144,10 @@ remains available with the previous core features.
 ## Main capabilities
 
 ### 1. Structure import and coordinate handling
-- browse one or more geometries in XYZ files or a fixed-cell VASP XDATCAR trajectory
-- extract coordinates from ORCA `.out` and `.log` files
+- browse XYZ frames, ORCA Cartesian blocks (`.out`, `.log`) and fixed-cell
+  VASP trajectories (`XDATCAR`, `XDATCAR.*`, `*.xdatcar`)
+- analyze dihedral distributions, distances and predicted PCS in **Ensemble → Motion distribution**.
+  XYZ and ORCA use nonperiodic coordinates. XDATCAR uses periodic minimum images.
 - inspect and rotate coordinates in the current tensor frame
 - visualize molecular structures and PCS fields in interactive 3D viewers
 - inspect angular distributions in a projection viewer (`φ / cos(θ)` and Mollweide modes)

@@ -298,8 +298,9 @@ class EnsembleTab(ttk.Frame):
         }
         self.imported = {n: np.frombuffer(raw, dtype="<f8").reshape(-1, 3)
                          for n, raw in self.frame_bytes.items()}
-        if (index is not None and len(self.imported) > 1
-                and (getattr(index, "cell", None) is not None or index.path.suffix.lower() == ".xyz")):
+        # A matched source supplies the periodic cell for XDATCAR. XYZ and
+        # ORCA coordinate blocks are already Cartesian and have no cell.
+        if index is not None and len(self.imported) > 1:
             self.tabs.tab(self.md_distribution, state="normal")
         self.result.configure(displaycolumns=())
         self.result.heading("#0", text="Source frame")

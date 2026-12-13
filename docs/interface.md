@@ -9,7 +9,7 @@ data, fitting, diagnostics, and visualization in a multi-document workspace.
   <a href="../images/main-workspace.png" class="glightbox" data-gallery="main-workspace">
     <img src="../images/main-workspace.png" alt="PCS Analyzer workspace with Ribbon, document tabs, data table, analysis area, and Control Panel">
   </a>
-  <figcaption>Single-structure Nd axial project with the Data ribbon, G_ax regression and Control Panel.</figcaption>
+  <figcaption>PCS Analyzer main workspace.</figcaption>
 </figure>
 
 | Area | Purpose |

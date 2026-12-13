@@ -1,4 +1,4 @@
-"""Molecular-frame motion distributions for Cartesian XYZ or fixed orthogonal periodic cells."""
+"""Motion distributions for Cartesian XYZ and ORCA frames or fixed orthogonal periodic cells."""
 import numpy as np
 
 from logic.pcs_fitting_adapter import predict_pcs_from_factors

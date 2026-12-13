@@ -330,7 +330,11 @@ class MDDistribution(ttk.Frame):
             self.canvas.draw_idle()
             return
         self.calc.state(["!disabled" if valid else "disabled"])
-        boundary = "XYZ · no periodic boundaries" if self.cell is None else "minimum image per bond"
+        if self.cell is None:
+            source = "ORCA" if tab.source_index.path.suffix.lower() in (".out", ".log") else "XYZ"
+            boundary = f"{source} · no periodic boundaries"
+        else:
+            boundary = "minimum image per bond"
         msg = f"{len(tab.imported):,} frames · Frame {self.reference} · {boundary}"
         if ready:
             angles, distance = self.geometry

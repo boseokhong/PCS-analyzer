@@ -330,12 +330,18 @@ The Matplotlib toolbar provides pan, zoom, home and figure export.
 
 ### Motion distribution
 
-Load two or more frames from a multi-frame XYZ or fixed orthogonal XDATCAR, activate a reference
-frame, and open **Ensemble → Motion distribution**. Click four distinct atoms in
+In Geometry Navigator, check two or more frames with matching atom order and
+choose **Load Geometry**. Activate a reference frame and open **Ensemble → Motion distribution**.
+
+- **XYZ and ORCA** (`.xyz`, `.out`, `.log`) use Cartesian coordinates in Å without periodic wrapping.
+  For an ORCA optimization, each supported Cartesian block is a frame.
+- **VASP** (`XDATCAR`, `XDATCAR.*`, `*.xdatcar`) uses the fixed orthogonal cell
+  to reconstruct the chain from the minimum image of each successive bond.
+
+Click four distinct atoms in
 bond order on the structure. The histogram shows the signed dihedral across all
 loaded frames and the scatter plot shows the distance between the first and last
-atoms of the chain. XYZ uses Cartesian coordinates without periodic wrapping.
-XDATCAR reconstructs the chain using the minimum image of each bond. Choose **5°** (default) or **1°** beside **Dihedral distribution** to set the histogram bin width.
+atoms of the chain. Choose **5°** (default) or **1°** beside **Dihedral distribution** to set the histogram bin width.
 The vertical axis shows the frame count in each bin. The orange marks identify the
 reference frame. Use **Undo** to remove the last pick or **Full structure** to
 pick outside the 6 Å metal neighbourhood.

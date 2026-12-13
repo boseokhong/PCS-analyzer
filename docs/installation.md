@@ -57,9 +57,11 @@ The main structure loader accepts:
 | `.xyz` | Reads standard XYZ, headerless coordinate lists, and several common indexed/atomic-number variants. |
 | `.out` | Opens supported ORCA Cartesian blocks with the last geometry initially selected. |
 | `.log` | Uses the same ORCA coordinate-block parser as `.out`. |
-| VASP XDATCAR | Opens Direct configurations in a fixed orthogonal cell with a positive scale. |
+| `XDATCAR`, `XDATCAR.*`, `*.xdatcar` | Opens VASP Direct configurations in a fixed orthogonal cell with a positive scale. |
 
-ORCA coordinates in Bohr are converted to Ångström. See [Loading Structures](structures/loading.md) for the accepted layouts and parsing details.
+The standard VASP filename `XDATCAR` has no extension. Names such as `XDATCAR.01` and `run.xdatcar` are also accepted.
+
+ORCA coordinates in Bohr are converted to Ångström. Load at least two frames to use [Motion distribution](structures/loading.md#motion-distribution). XYZ and ORCA use nonperiodic coordinates. XDATCAR uses the periodic cell.
 
 ## Updating PCS Analyzer
 

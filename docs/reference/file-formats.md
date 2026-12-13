@@ -10,7 +10,7 @@ accepted by another.
 | Format | Read | Write | Principal use |
 | --- | --- | --- | --- |
 | `.xyz` | Yes | Yes | Main structures, conformers, and optimized structures |
-| VASP XDATCAR | Yes | No | Multi-frame trajectory in a fixed orthogonal cell with positive scale and Direct coordinates |
+| `XDATCAR`, `XDATCAR.*`, `*.xdatcar` | Yes | No | VASP trajectory in a fixed orthogonal cell with positive scale and Direct coordinates |
 | ORCA `.out`, `.log` | Yes | No | Main geometry input; PCS Workbench geometry and susceptibility-tensor input |
 | `.csv` | Yes | Yes | Experimental values, advanced fitting inputs/templates, tables, and numerical results |
 | `.xlsx` | Yes | Yes | Experimental shifts, templates, PCS plot data, and table exports |
@@ -40,6 +40,7 @@ accepted by another.
   coordinate rows.
 - For multiple ORCA blocks, Geometry Navigator starts at the last supported block. Choose the frames to load.
 - ORCA coordinates in Bohr are converted to Å.
+- [Motion distribution](../structures/loading.md#motion-distribution) uses nonperiodic XYZ and ORCA coordinates and periodic minimum images for XDATCAR.
 
 See [Structure Files and Parsing](../structures/loading.md) for accepted XYZ
 row layouts and ORCA block detection.

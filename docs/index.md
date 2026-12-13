@@ -15,7 +15,7 @@ fit magnetic susceptibility tensors and examine agreement with the chosen model.
   <a href="images/main-workspace.png" class="glightbox" data-gallery="main-workspace">
     <img src="images/main-workspace.png" alt="PCS Analyzer workspace with Ribbon, document tabs, data table, analysis area, and Control Panel">
   </a>
-  <figcaption>Single-structure Nd axial project with the Data ribbon, 33-point axial regression and averaging controls.</figcaption>
+  <figcaption>Structure and PCS data, analysis results and calculation controls in the main workspace.</figcaption>
 </figure>
 
 See [Interface Overview](interface.md) for the layout and
