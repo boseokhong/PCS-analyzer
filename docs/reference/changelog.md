@@ -8,19 +8,39 @@ For published packages and release assets, use the
 
 ## 1.4.1
 
+### Geometry Navigator and Ensemble
+
 - Browse multi-frame XYZ, ORCA and fixed-cell XDATCAR sources in Geometry Navigator. Load a checked subset into Ensemble, keep imported frames and XYZ comments in a project, and export selected coordinates with their provenance.
-- Detect motions, set per-motion scan ranges, and inspect linked frame overlays, PCS sensitivity, dihedral distributions and aligned trajectory density. The 2D polar plot has an adjustable radius.
-- Compare equal-weight means and ranges in both PCS tables or fit the mean geometrical factors in G_ax regression. Send selected frames to Multi-Conformer for fixed or fitted populations. Reliability adds confidence intervals to the recorded population table.
-- Rotation updates share frame calculations across tables and plots. Switching documents restores each document’s averaging controls and pending Averaging Settings edits.
-- Added docking and floating for the Analysis tabs and Control Panel.
-- Improved UI consistency and theming.
+- Detect motions, set per-motion scan ranges and compare generated structures in linked overlays. Motion sensitivity shows changes in PCS relative to the starting structure. Motion distribution shows dihedral distributions, distances and optional predicted PCS. Trajectory density shows where atoms occur after alignment.
+- Compare equal-weight means and ranges in both PCS tables or fit the mean geometrical factors in G_ax regression. Table and regression exports distinguish the source, selected frames and active frame.
+- Send selected frames to Multi-Conformer for fixed or fitted populations. After a Reliability evaluation, the results table and report show confidence intervals for fitted populations.
+
+### Conformer Search
 
 - Added `angular_radial_rigid` for a connected fragment that moves along one or two metal–anchor rays, and `rigid_fragment` for bounded translations, spin and optional tilt.
 - Added optional Δχ_ax fitting and hinge or slide profiles to `angular_radial_rigid`. Profile reports show residual degrees of freedom and which scan boundaries the approximate interval reaches.
 - Added optional bond-length and bond-angle restraints to `angular_radial_free`. Rigid-body reports now show changes in internal geometry, the number of observations and fitted variables, and separate objective contributions.
-- Fixed duplicate Conformer Search CLI argument registration. Existing search defaults are retained.
+- Existing search defaults are retained.
 
-Try the [rigid-body profile exercise](../conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor).
+The two new modes build on a proposal and reference implementation by Peter Kaden (HZDR).
+
+### Interface and performance
+
+- Added independent docking and floating for the Analysis tabs and Control Panel.
+- Added **Plot radius** for the 2D PCS plot. **Trajectory atoms** filters the molecular display across linked views without changing the analysis.
+- Rotation sliders share frame calculations across tables and plots. Returning to a previous frame selection can reuse cached frame averages.
+- Improved UI consistency and theming.
+
+### Bug fixes
+
+- Switching documents now restores each document’s averaging controls and pending Averaging Settings edits.
+- The NMR Workbench Assignment editor follows its cell while scrolling and preserves unfinished edits when the cell leaves the visible area and returns.
+- Fixed duplicate Conformer Search CLI argument registration.
+
+### Examples
+
+- The [Nd ensemble and trajectory examples](../examples.md#nd-ensemble-and-trajectory) cover a nine-frame motion scan, a population fit with synthetic PCS and a synthetic Nd–toluene trajectory.
+- Try the [rigid-body profile exercise](../conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor).
 
 ## 1.4.0
 

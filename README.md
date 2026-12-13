@@ -85,13 +85,25 @@ Core use cases include:
 
 ## Recent Changes
 
-### Version 1.4.1 — Ensemble and Conformer Search
+### Version 1.4.1 overview
 
-Geometry Navigator opens multiple structures from XYZ, ORCA and XDATCAR files. In Ensemble, select frames to compare PCS, generate a motion scan, or pass the selection to Multi-Conformer fitting. [Follow the Nd ensemble and trajectory exercises](docs/examples.md#nd-ensemble-and-trajectory).
+The interface is now more flexible. You can detach the Analysis tabs and
+Control Panel independently and drag them back into the main window to dock.
 
-Two new lock modes preserve the internal geometry of a bonded fragment. Choose `angular_radial_rigid` to fit motion along anchor rays, or `rigid_fragment` for translations, spin and optional tilt. Candidate reports separate PCS agreement from geometry penalties. Existing search defaults are retained.
+You can also compare PCS across multiple structures, from geometry
+optimization steps to molecular dynamics trajectories.
 
-[Try the rigid-body profile exercise](docs/conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor) · [See the 1.4.1 changes](docs/reference/changelog.md#141)
+- Improved rotation slider responsiveness, UI consistency and theming.
+- Added Geometry Navigator to preview and select frames from multi-frame XYZ
+  files, including ORCA optimization trajectories (`*_trj.xyz`), and fixed-cell
+  VASP molecular dynamics trajectories (`XDATCAR`).
+- Added the Ensemble tab to overlay structures, compare PCS across frames
+  and explore how molecular motion affects PCS.
+- Added population fitting for selected Ensemble frames in Multi-Conformer.
+- Expanded Conformer Search with rigid-body motion and profile scans based
+  on a proposal and reference implementation by Peter Kaden (HZDR).
+- Added [Nd ensemble examples](docs/examples.md#nd-ensemble-and-trajectory)
+  and a [Conformer Search tutorial](docs/conformer-search/tutorial.md#profile-a-rigid-fragment-on-one-anchor).
 
 ### Version 1.4.0 overview
 
@@ -451,7 +463,5 @@ The source code is distributed under the BSD 3-Clause License. See `LICENSE` for
 The PCS analyzer name and logo are not licensed under the BSD 3-Clause License. Use of the project name and logo is subject to the terms described in `TRADEMARKS.md`.
 
 ## Acknowledgements
-
-The geometry-preserving Conformer Search modes build on a proposal and reference implementation contributed by Peter Kaden.
 
 In versions up to **v1.3.4**, aspects of the 3D molecular scatter-plot functionality used code or implementation ideas from **Sebastian Dechert**'s [xyz2tab](https://github.com/radi0sus/xyz2tab), distributed under the BSD 3-Clause License. The 3D visualization was rebuilt for **v1.4.0**.
