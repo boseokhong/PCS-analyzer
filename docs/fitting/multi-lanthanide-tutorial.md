@@ -192,6 +192,8 @@ action. Geometry overrides and torsional averaging are unsupported.
 
 ![Ln scaling](../images/multi-ln-scaling.png)
 
+**Ln scaling** compares ions across matching nuclei. Switch to **Nuclei diagnostics** to compare two nuclei across the lanthanide series.
+
 ![Nuclei consistency diagnostics](../images/multi-ln-nuclei.png)
 
 Empirical absolute separation, anchor-corrected PCS, nonlinear geometry fitting

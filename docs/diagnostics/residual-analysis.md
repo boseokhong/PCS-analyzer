@@ -65,6 +65,8 @@ Undo/Redo history.
 
 ![Editable residual cutoffs in the Rhombicity Table](../images/residual-threshold-controls.png)
 
+With **Color** off, the cutoffs remain visible but cannot be edited.
+
 ![Color off: quiet residual values](../images/residual-threshold-controls-off.png)
 
 The Rhombicity Table colors the axial residual when **Enable Δχ_rh** is off

@@ -202,3 +202,73 @@
     height: auto;
     display: block;
 }
+
+/* Screenshot callouts. Match the same image in the article and GLightbox.
+   Insets are percentages of the original capture (top right bottom left). */
+:is(.md-typeset a.glightbox, .gslide-image):has(> img:is(
+    [src$="/data-geometry-navigator.png"],
+    [src$="/workspace-floating-panels.png"],
+    [src$="/nd-ensemble-frames.png"],
+    [src$="/multi-conformer-inputs.png"],
+    [src$="/tools-ribbon-modules.png"],
+    [src$="/edit-history-controls.png"],
+    [src$="/pcs-workbench-tensor-transfer.jpg"]
+)) {
+    position: relative;
+
+    &.glightbox {
+        display: block;
+        width: fit-content;
+        max-width: 100%;
+    }
+
+    & > img {
+        display: block;
+    }
+
+    &::after,
+    &:has(> img[src$="/workspace-floating-panels.png"])::before {
+        content: "";
+        position: absolute;
+        z-index: 1; /* Keep the second panel outline above the lightbox image. */
+        inset: var(--callout);
+        border: var(--callout-stroke, 2px) solid #d65316;
+        border-radius: 5px;
+        background: rgb(255 148 45 / 6%);
+        pointer-events: none;
+    }
+
+    &:has(> img[src$="/data-geometry-navigator.png"]) {
+        --callout: 22% 1.5% 24% 87.8%;
+    }
+
+    &:has(> img[src$="/workspace-floating-panels.png"]) {
+        --callout: 15.6% 0 80.6% 94.375%;
+        --callout-stroke: 1px;
+    }
+
+    &:has(> img[src$="/workspace-floating-panels.png"])::before {
+        inset: 52.8% 28.61% 43.4% 65.42%;
+    }
+
+    &:has(> img[src$="/nd-ensemble-frames.png"]) {
+        --callout: 38.48% 69.93% 57.71% 0.92%;
+    }
+
+    &:has(> img[src$="/multi-conformer-inputs.png"]) {
+        --callout: 4.93% 66.97% 89.79% 26.15%;
+    }
+
+    &:has(> img[src$="/tools-ribbon-modules.png"]) {
+        --callout: 40.83% 67.3% 35.83% 19.1%;
+    }
+
+    &:has(> img[src$="/edit-history-controls.png"]) {
+        --callout: 7.14% 1.27% 7.14% 77.17%;
+        --callout-stroke: 1px;
+    }
+
+    &:has(> img[src$="/pcs-workbench-tensor-transfer.jpg"]) {
+        --callout: 84.85% 57.84% 9.34% 2.43%;
+    }
+}

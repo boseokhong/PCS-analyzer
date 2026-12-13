@@ -51,6 +51,8 @@ those steps together. The dropdown supports Up/Down, Enter and Escape.
 
 ![Document Undo/Redo controls in the Light theme](images/edit-history-controls.png)
 
+Open the dropdown beside **Undo** to view the edit history.
+
 ![Document Undo dropdown after confirmed tensor edits](images/edit-history-menu.png)
 
 Currently recorded edits are **Apply to Tensor** for standard Mode B/C,
