@@ -48,10 +48,8 @@ docs/images/multi-conformer-fit.png
 docs/images/multi-conformer-inputs.png
 docs/images/multi-conformer-reliability-settings.png
 docs/images/multi-conformer-reliability.png
-docs/images/multi-ln-geometry.png
 docs/images/multi-ln-inputs.png
 docs/images/multi-ln-nuclei.png
-docs/images/multi-ln-parameters.png
 docs/images/multi-ln-reilley.png
 docs/images/multi-ln-scaling.png
 docs/images/multi-ln-tensor.png
@@ -78,7 +76,6 @@ docs/images/pcs-workbench-spindens-isosurface.png
 docs/images/pcs-workbench-tensor-controls.jpg
 docs/images/pcs-workbench-tensor-transfer.jpg
 docs/images/pcs-workbench-window-011.jpg
-docs/images/pcs-workbench-window.png
 docs/images/pcs_banner.png
 docs/images/pre-boundary.png
 docs/images/pre-fit.png

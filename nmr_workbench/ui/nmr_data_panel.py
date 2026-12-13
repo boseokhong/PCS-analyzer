@@ -31,6 +31,7 @@ class NMRDataPanel(ttk.Frame):
         self.icons = getattr(self._root(), "_icon_manager", None) or IconManager(self._root())
         self._images = []
         self._inline_editor = None
+        self._editing_iid = None
         self._sort_key = None
         self._sort_reverse = False
         self.experiment = tk.StringVar(value="Active experiment")
@@ -99,7 +100,17 @@ class NMRDataPanel(ttk.Frame):
             self.tree.column(key, width=width, minwidth=width, stretch=key == "status", anchor="center" if key == "use" else "w")
         scroll = ttk.Scrollbar(frame, command=self.tree.yview)
         xscroll = ttk.Scrollbar(frame, orient="horizontal", command=self.tree.xview)
-        self.tree.configure(yscrollcommand=scroll.set, xscrollcommand=xscroll.set)
+        def sync_scrollbar(bar, first, last):
+            bar.set(first, last)
+            self._position_assignment_editor()
+
+        self.tree.configure(
+            yscrollcommand=lambda *args: sync_scrollbar(scroll, *args),
+            xscrollcommand=lambda *args: sync_scrollbar(xscroll, *args),
+        )
+        self.tree.bind("<Configure>", self._position_assignment_editor, add="+")
+        self.tree.bind("<B1-Motion>", self._position_assignment_editor, add="+")
+        self.tree.bind("<ButtonRelease-1>", self._position_assignment_editor, add="+")
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
         xscroll.grid(row=1, column=0, sticky="ew")
@@ -177,8 +188,22 @@ class NMRDataPanel(ttk.Frame):
             rows = tuple(project(row) for row in rows)
         return rows
 
+    def _position_assignment_editor(self, _event=None):
+        editor = self._inline_editor
+        if editor is None:
+            return
+        bounds = self.tree.bbox(self._editing_iid, "assignment")
+        if not bounds or bounds[0] + bounds[2] <= 0 or bounds[0] >= self.tree.winfo_width():
+            # Keep the draft and keyboard focus. Unmapping the entry can trigger
+            # the FocusOut commit when the edited row leaves the viewport.
+            editor.place_configure(x=-2, y=0, width=1, height=1)
+            return
+        x, y, width, height = bounds
+        editor.place_configure(x=x, y=y, width=width, height=height)
+
     def _cancel_inline_editor(self):
         editor, self._inline_editor = self._inline_editor, None
+        self._editing_iid = None
         if editor is not None:
             editor.destroy()
 
@@ -220,7 +245,7 @@ class NMRDataPanel(ttk.Frame):
         iid = next(i for i, r in self.rows.items() if self._key(r) == self.selected_key)
         self.tree.see(iid)
         bounds = self.tree.bbox(iid, "assignment")
-        if not bounds:
+        if not bounds or bounds[0] < 0:
             self.tree.xview_moveto(0)
             self.update_idletasks()
             bounds = self.tree.bbox(iid, "assignment")
@@ -228,7 +253,8 @@ class NMRDataPanel(ttk.Frame):
             return "break"
         value = tk.StringVar(value=row.assignment or "")
         editor = self._inline_editor = ttk.Entry(self.tree, textvariable=value)
-        editor.place(x=bounds[0], y=bounds[1], width=bounds[2], height=bounds[3])
+        self._editing_iid = iid
+        self._position_assignment_editor()
         editor.focus_set()
         editor.select_range(0, "end")
         def finish(commit=True, advance=0):
@@ -238,6 +264,7 @@ class NMRDataPanel(ttk.Frame):
             order = [self._key(r) for r in self.rows.values()]
             old_key = self._key(row)
             self._inline_editor = None
+            self._editing_iid = None
             editor.destroy()
             if commit:
                 try:
